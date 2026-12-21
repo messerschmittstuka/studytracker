@@ -224,6 +224,7 @@ details summary{cursor:pointer;color:var(--accent);font-weight:600;font-size:13p
 @keyframes fly{0%,100%{transform:translate(0,0);opacity:.2}50%{transform:translate(8px,-10px);opacity:1}}
 .bfly{animation:flutter 7s ease-in-out infinite}
 @keyframes flutter{0%,100%{transform:translate(0,0)}25%{transform:translate(30px,-14px)}50%{transform:translate(60px,4px)}75%{transform:translate(28px,-8px)}}
+input[type=range]{padding:0;border:0;background:none;accent-color:var(--accent);height:28px}
 </style>
 </head>
 <body>
@@ -239,16 +240,26 @@ const DAY=86400000;
 
 /* ---------- state ---------- */
 function def(){return{
-  subjects:[{id:'s1',name:'Math',color:'#4f6df5'},{id:'s2',name:'Science',color:'#22a06b'},{id:'s3',name:'English',color:'#e8590c'}],
+  subjects:[{id:'s3',name:'English',color:'#e8590c'},{id:'s1',name:'Math',color:'#4f6df5'},{id:'s2',name:'Science',color:'#22a06b'},{id:'s4',name:'Chinese',color:'#e03131'},{id:'s5',name:'Geography',color:'#0c8599'},{id:'s6',name:'History',color:'#b7791f'},{id:'s7',name:'Literature',color:'#7048e8'}],
   sessions:[],tasks:[],
-  settings:{goal:30,focus:25,brk:5,theme:'auto',sound:true,remDaily:false,remDailyTime:'19:00',remExam:true,notif:false,ambient:false,scene:'hills'},
-  freezes:0,frozen:[],awarded:[],timer:null,mode:'free',lastSubject:'s1',xp:0,badges:[],notes:[],cards:[],exams:[],reviewed:0,fired:{},inbox:[],pet:{name:'Mochi',species:'cat',stage:null}
+  settings:{goal:30,focus:25,brk:5,theme:'auto',sound:true,remDaily:false,remDailyTime:'19:00',remExam:true,notif:false,ambient:false,scene:'hills',music:'auto',mood:'dream',musicVol:.6},
+  freezes:0,frozen:[],awarded:[],timer:null,mode:'free',lastSubject:'s3',xp:0,badges:[],notes:[],cards:[],exams:[],reviewed:0,fired:{},inbox:[],pet:{name:'Mochi',species:'cat',stage:null}
 };}
 function load(){
   try{const o=JSON.parse(localStorage.getItem(KEY));if(o){const d=def();return Object.assign(d,o,{settings:Object.assign(d.settings,o.settings||{})});}}catch(e){}
   return def();
 }
 let S=load();
+(function migrateSubjects(){
+  if(S.subjMig)return;
+  S.subjMig=true;
+  const d=S.subjects;
+  if(d.length===3&&['s1','s2','s3'].every(id=>d.some(x=>x.id===id))&&d.map(x=>x.name).sort().join()==='English,Math,Science'){
+    const by=id=>d.find(x=>x.id===id);
+    S.subjects=[by('s3'),by('s1'),by('s2'),{id:'s4',name:'Chinese',color:'#e03131'},{id:'s5',name:'Geography',color:'#0c8599'},{id:'s6',name:'History',color:'#b7791f'},{id:'s7',name:'Literature',color:'#7048e8'}];
+  }
+  save();
+})();
 function save(){try{localStorage.setItem(KEY,JSON.stringify(S));}catch(e){}}
 let view='today',taskFilter='open',toastTimer=null,openTask=null,animate=true;
 
@@ -424,7 +435,7 @@ function elapsed(){const t=S.timer;if(!t)return 0;return t.acc+(t.runStart?Date.
 function target(){const t=S.timer;if(!t||t.mode!=='pomo')return 0;return(t.phase==='focus'?S.settings.focus:S.settings.brk)*60000;}
 function startTimer(subjectId,taskId){
   S.lastSubject=subjectId;
-  wake=true;
+  wake=true;musicManual=null;
   S.timer={mode:S.mode,phase:'focus',acc:0,runStart:Date.now(),subject:subjectId,task:taskId||null,began:Date.now()};
   save();render();
 }
@@ -1120,7 +1131,7 @@ function sceneHtml(label){
   return `<div class="scene ${paused?'paused':''} ${wake?'wake':''}" id="scene">${SCENES[sceneKind()].svg()}<span class="sc-top">${paused?'⏸ Paused · ':''}${esc(label)}</span><div class="clock" id="clock">${clock}</div><div class="sc-bar"><b id="scbar"></b></div></div>`;
 }
 function scenePicker(){
-  return `<div class="scene-picker">${Object.keys(SCENES).map(k=>`<button class="${sceneKind()===k?'':'ghost'}" data-act="scene" data-v="${k}">${SCENES[k].icon}</button>`).join('')}</div>`;
+  return `<div class="scene-picker">${Object.keys(SCENES).map(k=>`<button class="${sceneKind()===k?'':'ghost'}" data-act="scene" data-v="${k}">${SCENES[k].icon}</button>`).join('')}<button class="${musicWant()?'':'ghost'}" data-act="music">🎵 ${musicWant()?'On':'Off'}</button></div>`;
 }
 function updateScene(){
   const el=$('#scene');if(!el)return;
@@ -1163,6 +1174,104 @@ function syncAmbient(){
   ambientStop();if(want)ambientStart(want);
 }
 
+/* ---------- calming music (generated live) ---------- */
+const mtof=m=>440*Math.pow(2,(m-69)/12);
+const SCALE=[60,62,64,67,69,72,74,76,79,81,84];
+const MOODS={
+  dream:{name:'🌌 Dreamy pads',prog:[[48,55,59,64],[45,52,55,60],[41,48,52,57],[43,50,59,64]],chordDur:9,att:3,rel:4,pad:.4,wave:'sine',cut:1400,step:3.4,density:.55,pluck:.14,dec:4.5,wet:.75,bass:0},
+  piano:{name:'🎹 Soft piano',prog:[[48,55,59,64],[45,52,55,60],[41,48,52,57],[43,50,59,64]],chordDur:8,att:1.2,rel:3,pad:.2,wave:'triangle',cut:900,step:1.7,density:.8,pluck:.3,dec:3.2,wet:.55,bass:0},
+  lofi:{name:'☕ Lo-fi chill',prog:[[50,53,57,60],[43,53,59,62],[48,52,55,59],[45,52,55,60]],chordDur:7,att:.6,rel:2,pad:.26,wave:'triangle',cut:1100,step:1.1,density:.65,pluck:.26,dec:1.8,wet:.4,bass:.3,swing:true,crackle:true}
+};
+let mus=null,musicManual=null;
+function musicWant(){
+  if(musicManual!==null)return musicManual;
+  const t=S.timer;return S.settings.music!=='off'&&!!t&&!!t.runStart;
+}
+const musicGain=()=>Math.pow(S.settings.musicVol==null?.6:S.settings.musicVol,1.6)*.9;
+function setMusicVol(){if(mus&&ac)try{mus.master.gain.setTargetAtTime(musicGain(),ac.currentTime,.1);}catch(e){}}
+function makeIR(sec,decay){
+  const len=Math.floor(ac.sampleRate*sec),b=ac.createBuffer(2,len,ac.sampleRate);
+  for(let c=0;c<2;c++){const d=b.getChannelData(c);for(let i=0;i<len;i++)d[i]=(Math.random()*2-1)*Math.pow(1-i/len,decay);}
+  return b;
+}
+function addVoice(o,end){mus.voices.push({o,end});}
+function playChord(at,ci){
+  const M=mus.M,notes=M.prog[ci],per=M.pad/notes.length*.5,end=at+M.chordDur;
+  for(const n of notes)for(const dt of[-5,5]){
+    const o=ac.createOscillator(),g=ac.createGain(),f=ac.createBiquadFilter();
+    o.type=M.wave;o.frequency.value=mtof(n);o.detune.value=dt;
+    f.type='lowpass';f.frequency.value=M.cut;
+    g.gain.setValueAtTime(0,at);g.gain.linearRampToValueAtTime(per,at+M.att);
+    g.gain.setValueAtTime(per,Math.max(at+M.att,end-.1));g.gain.linearRampToValueAtTime(0,end+M.rel);
+    o.connect(f);f.connect(g);g.connect(mus.bus);o.start(at);o.stop(end+M.rel+.1);addVoice(o,end+M.rel+.1);
+  }
+  if(M.bass){
+    const o=ac.createOscillator(),g=ac.createGain();
+    o.type='sine';o.frequency.value=mtof(notes[0]-12);
+    g.gain.setValueAtTime(0,at);g.gain.linearRampToValueAtTime(M.bass*.22,at+.4);g.gain.exponentialRampToValueAtTime(.0001,at+M.chordDur);
+    o.connect(g);g.connect(mus.bus);o.start(at);o.stop(at+M.chordDur+.1);addVoice(o,at+M.chordDur+.1);
+  }
+}
+function playNote(at){
+  const M=mus.M;
+  mus.idx=Math.max(0,Math.min(SCALE.length-1,mus.idx+[-2,-1,-1,0,1,1,2][Math.floor(Math.random()*7)]));
+  const fr=mtof(SCALE[mus.idx]),g=ac.createGain(),o1=ac.createOscillator(),o2=ac.createOscillator(),g2=ac.createGain();
+  o1.type='sine';o1.frequency.value=fr;o2.type='triangle';o2.frequency.value=fr*2;g2.gain.value=.18;
+  g.gain.setValueAtTime(0,at);g.gain.linearRampToValueAtTime(M.pluck,at+.012);g.gain.exponentialRampToValueAtTime(.0001,at+M.dec);
+  o1.connect(g);o2.connect(g2);g2.connect(g);
+  let out=g;
+  if(ac.createStereoPanner){const p=ac.createStereoPanner();p.pan.value=Math.random()*1.2-.6;g.connect(p);out=p;}
+  out.connect(mus.bus);
+  o1.start(at);o2.start(at);o1.stop(at+M.dec+.1);o2.stop(at+M.dec+.1);addVoice(o1,at+M.dec+.1);addVoice(o2,at+M.dec+.1);
+}
+function musicSchedule(until){
+  const M=mus.M;
+  while(mus.nextChord<until){playChord(mus.nextChord,mus.chord);mus.chord=(mus.chord+1)%M.prog.length;mus.nextChord+=M.chordDur;}
+  while(mus.nextNote<until){
+    if(Math.random()<M.density)playNote(mus.nextNote);
+    mus.n++;
+    const base=M.step*(.75+Math.random()*.6);
+    mus.nextNote+=M.swing?base*(mus.n%2?1.35:.65):base;
+  }
+  const now=ac.currentTime;mus.voices=mus.voices.filter(v=>v.end>now);
+}
+function musicStart(){
+  if(mus)return;
+  try{
+    ac=ac||new(window.AudioContext||window.webkitAudioContext)();
+    if(ac.state==='suspended'&&ac.resume){const r=ac.resume();if(r&&r.catch)r.catch(()=>{});}
+    const key=MOODS[S.settings.mood]?S.settings.mood:'dream',M=MOODS[key];
+    const master=ac.createGain();master.gain.value=0;master.gain.setTargetAtTime(musicGain(),ac.currentTime,1.2);
+    const comp=ac.createDynamicsCompressor();master.connect(comp);comp.connect(ac.destination);
+    const bus=ac.createGain(),conv=ac.createConvolver(),wet=ac.createGain();
+    conv.buffer=makeIR(3.2,2.4);wet.gain.value=M.wet;
+    bus.connect(master);bus.connect(conv);conv.connect(wet);wet.connect(master);
+    mus={master,bus,M,mood:key,chord:0,idx:5,n:0,voices:[],nextChord:ac.currentTime+.2,nextNote:ac.currentTime+3};
+    if(M.crackle){
+      const len=ac.sampleRate*2,buf=ac.createBuffer(1,len,ac.sampleRate),d=buf.getChannelData(0);
+      for(let i=0;i<len;i++)d[i]=Math.random()<.0007?(Math.random()*2-1)*.8:0;
+      const s=ac.createBufferSource();s.buffer=buf;s.loop=true;
+      const hp=ac.createBiquadFilter();hp.type='highpass';hp.frequency.value=1800;
+      const cg=ac.createGain();cg.gain.value=.05;
+      s.connect(hp);hp.connect(cg);cg.connect(master);s.start();addVoice(s,Infinity);
+    }
+    musicSchedule(ac.currentTime+15);
+    mus.timer=setInterval(()=>{if(mus)musicSchedule(ac.currentTime+15);},1000);
+  }catch(e){mus=null;}
+}
+function musicStop(){
+  if(!mus)return;
+  const m=mus;mus=null;clearInterval(m.timer);
+  try{m.master.gain.cancelScheduledValues(ac.currentTime);m.master.gain.setTargetAtTime(0,ac.currentTime,.5);}catch(e){}
+  setTimeout(()=>{for(const v of m.voices){try{v.o.stop();}catch(e){}}try{m.master.disconnect();}catch(e){}},3500);
+}
+function syncMusic(){
+  if(!S.timer&&musicManual===false)musicManual=null;
+  const want=musicWant();
+  if(mus&&(!want||mus.mood!==(MOODS[S.settings.mood]?S.settings.mood:'dream')))musicStop();
+  if(want&&!mus)musicStart();
+}
+
 function viewSettings(){
   const s=S.settings;
   return`
@@ -1180,6 +1289,13 @@ function viewSettings(){
       <div class="grow"><label>Ambient sound (while studying)</label><select id="sAmb"><option value="0" ${!s.ambient?'selected':''}>Off</option><option value="1" ${s.ambient?'selected':''}>On</option></select></div></div>
       <div class="row" style="margin-top:8px"><div class="grow"><label>Sound effects</label><select id="sSound"><option value="1" ${s.sound?'selected':''}>On</option><option value="0" ${!s.sound?'selected':''}>Off</option></select></div></div>
     </div>
+    <div class="card"><h2>Calming music</h2>
+      <div class="row"><div class="grow"><label>Music</label><select id="sMusic"><option value="auto" ${s.music!=='off'?'selected':''}>Play during study sessions</option><option value="off" ${s.music==='off'?'selected':''}>Only when I press 🎵</option></select></div></div>
+      <div class="row" style="margin-top:8px"><div class="grow"><label>Style</label><select id="sMood">${Object.keys(MOODS).map(k=>`<option value="${k}" ${(s.mood||'dream')===k?'selected':''}>${MOODS[k].name}</option>`).join('')}</select></div></div>
+      <div style="margin-top:8px"><label>Volume</label><input id="sMVol" type="range" min="0" max="100" value="${Math.round((s.musicVol==null?.6:s.musicVol)*100)}"></div>
+      <button class="ghost" style="width:100%;margin-top:10px" data-act="music">${musicWant()?'⏹ Stop music':'▶ Play music'}</button>
+      <div class="small" style="margin-top:8px">The music is generated live in your browser, so there's nothing to download and it never repeats exactly.</div>
+    </div>
     <div class="card"><h2>Reminders</h2>
       <div class="row"><div class="grow"><label>Daily study reminder</label><select id="sRemDaily"><option value="1" ${s.remDaily?'selected':''}>On</option><option value="0" ${!s.remDaily?'selected':''}>Off</option></select></div>
         <div class="grow"><label>Remind me at</label><input id="sRemTime" type="time" value="${esc(s.remDailyTime||'19:00')}"></div></div>
@@ -1191,6 +1307,7 @@ function viewSettings(){
     <div class="card"><h2>Subjects</h2>
       ${S.subjects.map(x=>`<div class="item row"><input type="color" value="${x.color}" data-act="subjcolor" data-id="${x.id}"><input class="grow" data-subname="${x.id}" value="${esc(x.name)}" maxlength="30"><button class="danger" data-act="delsubj" data-id="${x.id}">Remove</button></div>`).join('')}
       <div class="row" style="margin-top:10px"><input type="color" id="nsColor" value="${PALETTE[S.subjects.length%PALETTE.length]}"><input id="nsName" placeholder="New subject" maxlength="30"><button class="ghost" data-act="addsubj">Add</button></div>
+      <div style="margin-top:8px"><button class="plain" data-act="adddefs" style="padding-left:0">+ Add any missing default subjects</button></div>
     </div>
     <div class="card"><h2>Your data</h2>
       <div class="row wrap"><button class="ghost grow" data-act="export">Export backup</button><button class="ghost grow" data-act="import">Import backup</button></div>
@@ -1215,7 +1332,7 @@ function render(){
   const tabs=[['today','⏱','Today'],['tasks','✅','Tasks'],['learn','📚','Learn'],['stats','📊','Stats'],['settings','⚙️','Settings']];
   $('#nav').innerHTML=tabs.map(([k,i,l])=>`<button data-act="nav" data-v="${k}" class="${view===k?'on':''}"><span>${i}</span>${l}</button>`).join('');
   if(view==='stats'){const h=$('#heat');if(h)h.scrollLeft=h.scrollWidth;}
-  updateScene();syncAmbient();tick();wake=false;
+  updateScene();syncAmbient();syncMusic();tick();wake=false;
 }
 
 /* ---------- events ---------- */
@@ -1351,6 +1468,11 @@ document.addEventListener('click',e=>{
       S.exams.push({id:uid(),title:t,subject:S.lastSubject,date:d,target:Math.max(1,parseFloat($('#exTarget').value)||10),created:Date.now()});
       checkBadges();save();render();toast('Exam added 📅');break;}
     case'delexam':if(confirm('Remove this exam?')){S.exams=S.exams.filter(x=>x.id!==id);save();render();}break;
+    case'music':musicManual=!musicWant();syncMusic();render();break;
+    case'adddefs':{
+      const D=[['English','#e8590c'],['Math','#4f6df5'],['Science','#22a06b'],['Chinese','#e03131'],['Geography','#0c8599'],['History','#b7791f'],['Literature','#7048e8']];
+      let n=0;for(const[nm,c]of D)if(!S.subjects.some(x=>x.name.toLowerCase()===nm.toLowerCase())){S.subjects.push({id:uid(),name:nm,color:c});n++;}
+      save();render();toast(n?n+' subject'+(n>1?'s':'')+' added':'You already have them all');break;}
     case'scene':S.settings.scene=v;save();render();break;
     case'tedit':openModal('task',id);break;
     case'sedit':openModal('session',id);break;
@@ -1439,7 +1561,14 @@ document.addEventListener('change',e=>{
   else if(id==='sRemExam'){S.settings.remExam=t.value==='1';save();}
   else if(t.dataset&&t.dataset.subname){const s=S.subjects.find(x=>x.id===t.dataset.subname);if(s&&t.value.trim()){s.name=t.value.trim();save();}else if(s)t.value=s.name;}
 });
-document.addEventListener('change',e=>{if(e.target.id==='sAmb'){S.settings.ambient=e.target.value==='1';save();syncAmbient();}});
+document.addEventListener('change',e=>{
+  const t=e.target;
+  if(t.id==='sAmb'){S.settings.ambient=t.value==='1';save();syncAmbient();}
+  else if(t.id==='sMusic'){S.settings.music=t.value;save();syncMusic();render();}
+  else if(t.id==='sMood'){S.settings.mood=t.value;save();musicManual=true;syncMusic();render();}
+  else if(t.id==='sMVol'){save();}
+});
+document.addEventListener('input',e=>{if(e.target.id==='sMVol'){S.settings.musicVol=e.target.value/100;setMusicVol();}});
 if(S.pet.stage==null){S.pet.stage=petStage();save();}
 checkReminders();setInterval(checkReminders,20000);
 checkBadges(true);
