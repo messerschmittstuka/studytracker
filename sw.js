@@ -1,6 +1,6 @@
 // Study Tracker service worker: lets the app open offline.
 // Network first (so updates arrive when you're online), cache as the fallback.
-const CACHE = 'study-tracker-v6';
+const CACHE = 'study-tracker-v8';
 const FILES = ['./', './index.html', './manifest.webmanifest', './icon-192.png', './icon-512.png', './icon-maskable-512.png', './apple-touch-icon.png'];
 
 self.addEventListener('install', e => {
