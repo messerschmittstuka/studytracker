@@ -165,7 +165,14 @@ textarea{font:inherit;color:var(--text);background:var(--bg);border:1px solid va
 .face.front{background:var(--accent-soft)}
 .face.back{background:linear-gradient(135deg,var(--accent),var(--accent2));color:#fff;transform:rotateY(180deg) translateZ(0)}
 .face small{font-size:11px;font-weight:500;opacity:.7;margin-bottom:8px;text-transform:uppercase;letter-spacing:.06em}
-.rate{visibility:hidden;gap:8px}.rv.fl .rate{visibility:visible}
+.rate{visibility:hidden;gap:6px}
+.rate button{flex:1;padding:9px 2px;display:flex;flex-direction:column;align-items:center;gap:2px;line-height:1.1;font-size:14px}
+.rate button small{font-size:10px;font-weight:500;opacity:.8}
+.rate button.again{background:linear-gradient(135deg,#e03131,#f06595)}
+.cnt{display:flex;gap:14px;font-weight:700;font-size:14px}.cnt .n{color:#3b82f6}.cnt .l{color:#e03131}.cnt .r{color:#2f9e5b}.cnt .on{text-decoration:underline;text-underline-offset:4px}
+.fcg{display:grid;grid-template-columns:1fr 1fr;gap:10px}.fcg label{font-size:12px}
+.sbox{display:flex;gap:8px;justify-content:space-around;text-align:center}
+.sbox .big{font-size:26px}.rv.fl .rate{visibility:visible}
 .rate button{flex:1}
 .boxes{display:flex;gap:6px;align-items:flex-end;height:54px}
 .boxes div{flex:1;text-align:center;font-size:11px;color:var(--muted)}
@@ -862,30 +869,169 @@ function learnNotes(){
     <div class="row" style="margin-top:8px"><div class="grow"><select id="ntSubj">${subjectOptions(S.lastSubject)}</select></div><button data-act="addnote">Save note</button></div></div>
     <div class="card"><div class="row" style="margin-bottom:6px"><input id="nSearch" placeholder="Search notes…" value="${esc(noteQ)}"><select id="nfSubj" style="width:130px"><option value="">All</option>${subjectOptions(noteSubj)}</select></div><div id="notesList">${notesListHtml()}</div></div>`;
 }
+/* ---------- Anki-style scheduler ---------- */
+const FCDEF={newPerDay:20,revPerDay:200,steps:'1m 10m',relearn:'10m',grad:1,easyIv:4,startEase:250,easyBonus:130,hardIv:120,ivlMod:100,newIvl:0,minIvl:1,maxIvl:36500,leech:8,fuzz:true,order:'mix',ahead:20};
+const MINEASE=1.3;
+const fcs=()=>Object.assign({},FCDEF,S.settings.fc||{});
+function parseSteps(str){
+  const out=[];
+  for(const p of String(str).trim().split(/\s+/)){
+    if(!p)continue;
+    const m=/^(\d+(?:\.\d+)?)(m|h|d)$/i.exec(p);if(!m)return null;
+    out.push(Math.max(1,Math.round(parseFloat(m[1])*({m:1,h:60,d:1440}[m[2].toLowerCase()]))));
+  }
+  return out;
+}
+const aKey=()=>dkey(new Date(Date.now()-4*3600000));
+function dayEnd(){const d=new Date(Date.now()-4*3600000);d.setHours(24,0,0,0);return d.getTime()+4*3600000;}
+function ensureCard(c){
+  if(c.state)return;
+  if((c.box||1)>1){c.state='review';c.ivl=INT[Math.min(5,c.box)]||1;}else{c.state='new';c.ivl=0;}
+  c.ease=2.5;c.step=0;c.dueAt=null;c.lapses=0;
+}
+function fixCards(){let ch=false;for(const c of S.cards)if(!c.state){ensureCard(c);ch=true;}if(ch)save();}
+function fuzzIv(iv){
+  if(iv<2)return iv;
+  let lo,hi;
+  if(iv===2){lo=2;hi=3;}
+  else{let f=iv<7?Math.floor(iv*.25):iv<30?Math.max(2,Math.floor(iv*.15)):Math.max(4,Math.floor(iv*.05));f=Math.max(f,1);lo=iv-f;hi=iv+f;}
+  return lo+Math.floor(Math.random()*(hi-lo+1));
+}
+function constrain(iv,prev,fc,fz){
+  iv=Math.floor(iv*fc.ivlMod/100);
+  if(fz&&fc.fuzz)iv=fuzzIv(iv);
+  iv=Math.max(iv,prev+1,1);
+  return Math.min(iv,fc.maxIvl);
+}
+function outcome(c,v,fz){
+  ensureCard(c);
+  const fc=fcs(),e=c.ease||2.5,o={state:c.state,step:c.step||0,ivl:c.ivl||0,ease:e,lapse:false};
+  if(c.state==='review'){
+    const iv=Math.max(1,c.ivl||1),dl=Math.max(0,Math.round((parse(aKey())-parse(c.due))/DAY));
+    if(v==='again'){
+      const rs=parseSteps(fc.relearn)||[10];
+      o.ease=Math.max(MINEASE,e-.2);o.lapse=true;
+      o.ivl=Math.min(fc.maxIvl,Math.max(fc.minIvl,Math.floor(iv*fc.newIvl/100)));
+      if(rs.length){o.state='relearn';o.step=0;o.mins=rs[0];}else o.days=o.ivl;
+    }else{
+      const i2=constrain((iv+Math.floor(dl/4))*fc.hardIv/100,iv,fc,fz);
+      const i3=constrain((iv+Math.floor(dl/2))*e,i2,fc,fz);
+      const i4=constrain((iv+dl)*e*fc.easyBonus/100,i3,fc,fz);
+      if(v==='hard'){o.ivl=i2;o.ease=Math.max(MINEASE,e-.15);}
+      else if(v==='good')o.ivl=i3;
+      else{o.ivl=i4;o.ease=e+.15;}
+      o.days=o.ivl;
+    }
+    return o;
+  }
+  const re=c.state==='relearn',steps=re?(parseSteps(fc.relearn)||[10]):(parseSteps(fc.steps)||[1,10]),learning=re?'relearn':'learn';
+  const st=c.state==='new'?0:Math.min(c.step||0,Math.max(0,steps.length-1));
+  const grad=()=>re?Math.max(1,c.ivl||1):constrain(fc.grad,0,fc,fz);
+  if(v==='again'){o.state=learning;o.step=0;o.mins=steps[0];}
+  else if(v==='hard'){o.state=learning;o.step=st;o.mins=st===0?(steps.length>1?Math.round((steps[0]+steps[1])/2):Math.round(steps[0]*1.5)):steps[st];}
+  else if(v==='good'){
+    if(st+1<steps.length){o.state=learning;o.step=st+1;o.mins=steps[st+1];}
+    else{o.state='review';o.ivl=grad();o.days=o.ivl;if(!re)o.ease=fc.startEase/100;}
+  }else{
+    o.state='review';
+    o.ivl=re?Math.max(1,(c.ivl||1)+1):Math.max(constrain(fc.easyIv,0,fc,fz),grad());
+    o.days=o.ivl;if(!re)o.ease=fc.startEase/100;
+  }
+  return o;
+}
+function fmtIvl(o){
+  if(o.mins){const m=o.mins;return m<60?m+'m':m<1440?(Math.round(m/6)/10)+'h':(Math.round(m/144)/10)+'d';}
+  const d=o.days;return d<30?d+'d':d<365?(Math.round(d/30*10)/10)+'mo':(Math.round(d/365*10)/10)+'y';
+}
+function boxOf(c){if(c.state!=='review')return 1;const i=c.ivl||1;return i>=21?5:i>=8?4:i>=3?3:2;}
+function applyAnswer(c,v){
+  const fc=fcs(),o=outcome(c,v,true);
+  c.state=o.state;c.step=o.step;c.ease=o.ease;c.ivl=o.ivl;
+  if(o.lapse){
+    c.lapses=(c.lapses||0)+1;
+    if(fc.leech>0&&c.lapses>=fc.leech&&(c.lapses-fc.leech)%Math.max(1,Math.ceil(fc.leech/2))===0){c.suspended=true;c.leech=true;o.leech=true;}
+  }
+  if(o.mins){c.dueAt=Date.now()+o.mins*60000;c.due=dkey(new Date(c.dueAt-4*3600000));}
+  else{c.dueAt=null;c.due=dkey(addDays(parse(aKey()),o.days));}
+  c.box=boxOf(c);
+  return o;
+}
+const isLearn=c=>c.state==='learn'||c.state==='relearn';
+function newLeft(){const t=aKey();return Math.max(0,fcs().newPerDay-(S.newToday&&S.newToday.d===t?S.newToday.n:0));}
+function revLeft(){const t=aKey();return Math.max(0,fcs().revPerDay-(S.revToday&&S.revToday.d===t?S.revToday.n:0));}
+function bump(key,date){S[key]={d:date,n:(S[key]&&S[key].d===date?S[key].n:0)+1};}
+function buildQueue(sj){
+  const fc=fcs(),t=aKey(),sel=c=>!c.suspended&&(!sj||c.subject===sj);
+  const rev=S.cards.filter(c=>c.state==='review'&&c.due<=t&&sel(c));
+  for(let i=rev.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[rev[i],rev[j]]=[rev[j],rev[i]];}
+  rev.sort((x,y)=>x.due<y.due?-1:x.due>y.due?1:0);
+  const R=rev.slice(0,revLeft()),N=S.cards.filter(c=>c.state==='new'&&sel(c)).sort((x,y)=>x.created-y.created).slice(0,newLeft());
+  if(fc.order==='after')return[...R,...N].map(c=>c.id);
+  if(fc.order==='before')return[...N,...R].map(c=>c.id);
+  const out=[];let ni=0,ri=0;
+  while(ni<N.length||ri<R.length){
+    if(ni<N.length&&(ri>=R.length||(ni+.5)/N.length<=(ri+.5)/R.length))out.push(N[ni++].id);else out.push(R[ri++].id);
+  }
+  return out;
+}
+function nextCard(){
+  const now=Date.now(),fc=fcs(),sel=c=>!c.suspended&&(!rv.subj||c.subject===rv.subj);
+  const learn=S.cards.filter(c=>isLearn(c)&&c.dueAt!=null&&sel(c)).sort((a,b)=>a.dueAt-b.dueAt);
+  const ready=learn.find(c=>c.dueAt<=now);if(ready)return ready.id;
+  while(rv.q.length){const id=rv.q.shift(),c=S.cards.find(x=>x.id===id);if(c&&!c.suspended&&(c.state==='new'||c.state==='review'))return id;}
+  const ahead=learn.find(c=>c.dueAt<=now+fc.ahead*60000);
+  return ahead?ahead.id:null;
+}
+function cardStatus(c){
+  ensureCard(c);
+  if(c.suspended)return c.leech?'Suspended (leech)':'Suspended';
+  if(c.state==='new')return 'New';
+  if(isLearn(c))return 'Learning';
+  return 'Review · '+(c.due<=aKey()?'due now':'next '+parse(c.due).toLocaleDateString(undefined,{day:'numeric',month:'short'}));
+}
+function learnCounts(subjId){
+  fixCards();
+  const t=aKey(),sel=c=>!c.suspended&&(!subjId||c.subject===subjId),de=dayEnd();
+  const nw=Math.min(newLeft(),S.cards.filter(c=>c.state==='new'&&sel(c)).length);
+  const ln=S.cards.filter(c=>isLearn(c)&&sel(c)&&(c.dueAt==null||c.dueAt<de)).length;
+  const rvw=Math.min(revLeft(),S.cards.filter(c=>c.state==='review'&&c.due<=t&&sel(c)).length);
+  return {nw,ln,rvw,total:nw+ln+rvw};
+}
 function learnCards(){
+  fixCards();
   if(rv&&rv.done){
-    const tot=rv.good+rv.again;
-    return `<div class="card" style="text-align:center"><div class="big">🎉 Session done!</div><div class="sub" style="margin-top:6px">${tot} answers · ${rv.good} got it · ${rv.again} to repeat</div><div class="small">+5 XP bonus</div><button style="margin-top:12px" data-act="rvquit">Back to cards</button></div>`;
+    const tot=rv.good+rv.again,pend=S.cards.filter(c=>isLearn(c)&&!c.suspended&&c.dueAt!=null&&c.dueAt<dayEnd()&&(!rv.subj||c.subject===rv.subj));
+    const mins=pend.length?Math.max(1,Math.ceil((Math.min(...pend.map(c=>c.dueAt))-Date.now())/60000)):0;
+    return `<div class="card" style="text-align:center"><div class="big">🎉 Session done!</div><div class="sub" style="margin-top:6px">${tot} answers · ${rv.good} remembered · ${rv.again} again</div>${pend.length?`<div class="small">${pend.length} card${pend.length>1?'s':''} still in learning, due again in about ${mins} min</div>`:''}<div class="small">+5 XP bonus</div><div class="row" style="margin-top:12px;justify-content:center"><button class="ghost" data-act="rvundo" ${rv.undo?'':'disabled'}>↶ Undo last</button><button data-act="rvquit">Back to cards</button></div></div>`;
   }
   if(rv){
-    const c=S.cards.find(x=>x.id===rv.queue[rv.i]),sb=subj(c?c.subject:'');
-    if(!c){rv.i++;if(rv.i>=rv.queue.length)rv.done=true;return learnCards();}
-    return `<div class="card"><div class="row between"><span class="small">${rv.queue.length-rv.i} left</span><button class="plain" data-act="rvquit">Quit</button></div>
-      <div class="bar"><b style="width:${rv.i/rv.queue.length*100}%;background:var(--accent)"></b></div>
+    const c=S.cards.find(x=>x.id===rv.cur),sb=subj(c?c.subject:'');
+    if(!c){rv.cur=nextCard();if(!rv.cur)rv.done=true;return learnCards();}
+    ensureCard(c);
+    const q=rv.q.map(id=>S.cards.find(x=>x.id===id)).filter(x=>x&&!x.suspended),sel=x=>!x.suspended&&(!rv.subj||x.subject===rv.subj),de=dayEnd();
+    const nN=q.filter(x=>x.state==='new').length+(c.state==='new'?1:0);
+    const nL=S.cards.filter(x=>isLearn(x)&&sel(x)&&(x.dueAt==null||x.dueAt<de)).length;
+    const nR=q.filter(x=>x.state==='review').length+(c.state==='review'?1:0);
+    const left=nN+nL+nR;
+    const L=Math.max(c.front.length,c.back.length),fs=L>220?14:L>140?16:L>70?18:20,fh=Math.max(210,Math.min(380,150+L*.7));
+    const btn=(v,label)=>`<button class="${v==='again'?'again':v==='good'?'':'ghost'}" data-act="rate" data-v="${v}">${label}<small>${fmtIvl(outcome(c,v,false))}</small></button>`;
+    return `<div class="card"><div class="row between"><div class="cnt"><span class="n ${c.state==='new'?'on':''}">${nN}</span><span class="l ${isLearn(c)?'on':''}">${nL}</span><span class="r ${c.state==='review'?'on':''}">${nR}</span></div><button class="plain" data-act="rvquit">Quit</button></div>
+      <div class="bar"><b style="width:${rv.n/Math.max(1,rv.n+Math.max(1,left))*100}%;background:var(--accent)"></b></div>
       <div class="rv ${rv.flipped?'fl':''}">
-        <div class="fcwrap" data-act="flip"><div class="fc" style="--fs:${(()=>{const L=Math.max(c.front.length,c.back.length);return L>220?14:L>140?16:L>70?18:20;})()}px;--fh:${Math.max(210,Math.min(380,150+Math.max(c.front.length,c.back.length)*.7))}px">
+        <div class="fcwrap" data-act="flip"><div class="fc" style="--fs:${fs}px;--fh:${fh}px">
           <div class="face front"><small>${esc(sb.name)} · tap to flip</small>${esc(c.front)}</div>
           <div class="face back"><small>Answer</small>${esc(c.back)}</div></div></div>
-        <div class="row rate"><button class="ghost" data-act="rate" data-v="again">Again</button><button data-act="rate" data-v="good">Got it</button><button class="ghost" data-act="rate" data-v="easy">Easy</button></div>
-      </div></div>`;
+        <div class="row rate">${btn('again','Again')}${btn('hard','Hard')}${btn('good','Good')}${btn('easy','Easy')}</div>
+      </div>
+      <div class="row between" style="margin-top:10px"><button class="plain" data-act="rvundo" ${rv.undo?'':'disabled'}>↶ Undo</button><button class="plain" data-act="rvsusp">⏸ Suspend card</button></div></div>`;
   }
-  const t=today(),due=S.cards.filter(c=>c.due<=t).length;
-  const boxes=[1,2,3,4,5].map(b=>S.cards.filter(c=>c.box===b).length),bm=Math.max(1,...boxes);
+  const cn=learnCounts(''),due=cn.total,act=S.cards.filter(c=>!c.suspended),susp=S.cards.length-act.length;
+  const stt=[act.filter(c=>c.state==='new').length,act.filter(isLearn).length,act.filter(c=>c.state==='review'&&(c.ivl||1)<21).length,act.filter(c=>c.state==='review'&&(c.ivl||1)>=21).length],bm=Math.max(1,...stt);
   const shown=S.cards.slice().sort((a,b)=>b.created-a.created).slice(0,40);
-  return `<div class="card"><div class="stats3"><div><div class="big">${due}</div><div class="small">due now</div></div><div><div class="big">${S.cards.length}</div><div class="small">cards</div></div><div><div class="big">${boxes[4]}</div><div class="small">mastered</div></div></div>
-    <div class="boxes" style="margin:14px 0 10px">${boxes.map((n,i)=>`<div><b style="height:${n/bm*38}px;opacity:${.4+i*.15}"></b>Box ${i+1}</div>`).join('')}</div>
+  return `<div class="card"><div class="sbox"><div><div class="big" style="color:#3b82f6">${cn.nw}</div><div class="small">new</div></div><div><div class="big" style="color:#e03131">${cn.ln}</div><div class="small">learning</div></div><div><div class="big" style="color:#2f9e5b">${cn.rvw}</div><div class="small">to review</div></div><div><div class="big">${S.cards.length}</div><div class="small">total</div></div></div>
+    <div class="boxes" style="margin:14px 0 10px">${stt.map((n,i)=>`<div><b style="height:${n/bm*38}px;opacity:${.4+i*.18}"></b>${['New','Learning','Young','Mature'][i]} ${n}</div>`).join('')}</div>
     <div class="row"><div class="grow"><select id="rvSubj"><option value="">All subjects</option>${subjectOptions('')}</select></div><button data-act="rvstart" ${due?'':'disabled'}>Review ${due}</button></div>
-    <div class="small" style="margin-top:8px">Cards you get right come back less often (1, 2, 4, 8, 16 days). Cards you miss return today.</div></div>
+    <div class="small" style="margin-top:8px">Works like Anki: learning steps, ease, fuzz, leech suspending and undo. Daily limits and every Anki option are in Settings → Flashcards.${susp?` · ${susp} suspended`:''}</div></div>
     <div class="card"><h2>New card</h2>
       <input id="cdFront" placeholder="Front (question)" maxlength="200" style="margin-bottom:8px">
       <textarea id="cdBack" rows="2" placeholder="Back (answer)"></textarea>
@@ -894,7 +1040,7 @@ function learnCards(){
         <textarea id="cdBulk" rows="5" placeholder="One card per line:\nfront :: back\nCapital of France :: Paris"></textarea>
         <div class="row" style="margin-top:8px"><div class="grow"><select id="cdSubj2">${subjectOptions(S.lastSubject)}</select></div><button class="ghost" data-act="bulkcards">Add all</button></div></details></div>
     <div class="card"><h2>All cards${S.cards.length>40?' (latest 40)':''}</h2>
-      ${shown.length?shown.map(c=>`<div class="item row"><span class="dot" style="background:${subj(c.subject).color}"></span><div class="grow"><div style="font-weight:600">${esc(c.front)}</div><div class="small">${esc(c.back)} · Box ${c.box}</div></div><button class="plain" data-act="cedit" data-id="${c.id}">✎</button></div>`).join(''):'<div class="empty">No cards yet. Add your first one above.</div>'}</div>`;
+      ${shown.length?shown.map(c=>`<div class="item row"><span class="dot" style="background:${subj(c.subject).color}"></span><div class="grow"><div style="font-weight:600">${esc(c.front)}</div><div class="small">${esc(c.back)} · ${cardStatus(c)}</div></div><button class="plain" data-act="cedit" data-id="${c.id}">✎</button></div>`).join(''):'<div class="empty">No cards yet. Add your first one above.</div>'}</div>`;
 }
 function learnExams(){
   const up=S.exams.filter(e=>examInfo(e).diff>=0).sort((a,b)=>a.date<b.date?-1:1);
@@ -1024,7 +1170,9 @@ function modalBody(){
     return `<h3>Edit card</h3>
       <div class="f"><label>Front</label><input id="m_front" value="${esc(c.front)}" maxlength="200"></div>
       <div class="f"><label>Back</label><textarea id="m_back" rows="3">${esc(c.back)}</textarea></div>
-      <div class="f"><label>Subject</label><select id="m_subj">${subjectOptions(c.subject)}</select></div>${modalBtns()}`;
+      <div class="f"><label>Subject</label><select id="m_subj">${subjectOptions(c.subject)}</select></div>
+      <div class="f"><label style="display:flex;align-items:center;gap:8px"><input id="m_susp" type="checkbox" style="width:auto" ${c.suspended?'checked':''}> Suspended (hide from reviews)</label></div>
+      <div class="small" style="margin-bottom:6px">${esc(cardStatus(c))}${c.lapses?' · '+c.lapses+' lapse'+(c.lapses>1?'s':''):''}${c.state==='review'?' · ease '+Math.round((c.ease||2.5)*100)+'%':''}</div>${modalBtns()}`;
   }
   if(m.type==='event'){
     const x=m.id?S.events.find(t=>t.id===m.id):null;
@@ -1067,7 +1215,7 @@ function saveModal(){
   }else if(m.type==='card'){
     const c=S.cards.find(t=>t.id===m.id);if(!c)return closeModal();
     const f=v('m_front').trim(),b=v('m_back').trim();if(!f||!b){toast('Fill in both sides');return;}
-    Object.assign(c,{front:f,back:b,subject:v('m_subj')});
+    Object.assign(c,{front:f,back:b,subject:v('m_subj')});const sp=$('#m_susp');if(sp){c.suspended=sp.checked;if(!sp.checked)c.leech=false;}
   }else if(m.type==='event'){
     const title=v('m_title').trim(),date=v('m_date');
     if(!title){toast('Give the event a title');return;}
@@ -1574,6 +1722,37 @@ function viewMonth(){
     ${dayCard(calSel)}`;
 }
 
+let fcOpen=false;
+function fcOptionsCard(){
+  const fc=fcs();
+  const num=(label,k,lo,hi,step)=>`<div><label>${label}</label><input type="number" inputmode="decimal" data-fc="${k}" data-min="${lo}" data-max="${hi}" step="${step||1}" value="${fc[k]}"></div>`;
+  const txt=(label,k)=>`<div><label>${label}</label><input data-fc="${k}" data-t="steps" value="${esc(fc[k])}" placeholder="1m 10m"></div>`;
+  return `<div class="card"><h2>Flashcards (Anki-style)</h2>
+    <div class="fcg">${num('New cards per day','newPerDay',0,9999)}${num('Max reviews per day','revPerDay',0,9999)}</div>
+    <div class="small" style="margin:8px 0">Today's new cards: ${(S.newToday&&S.newToday.d===aKey()?S.newToday.n:0)} of ${fc.newPerDay} used. The day resets at 4 am, like Anki.</div>
+    <details ${fcOpen?'open':''}><summary>Advanced options</summary>
+      <div class="fcg" style="margin-top:10px">
+        ${txt('Learning steps','steps')}${txt('Relearning steps','relearn')}
+        ${num('Graduating interval (days)','grad',1,365)}${num('Easy interval (days)','easyIv',1,365)}
+        ${num('Starting ease (%)','startEase',130,500)}${num('Easy bonus (%)','easyBonus',100,300)}
+        ${num('Hard interval (%)','hardIv',100,200)}${num('Interval modifier (%)','ivlMod',10,500)}
+        ${num('New interval after Again (%)','newIvl',0,100)}${num('Minimum interval (days)','minIvl',1,365)}
+        ${num('Maximum interval (days)','maxIvl',1,36500)}${num('Leech threshold (0 = off)','leech',0,99)}
+        ${num('Learn-ahead limit (min)','ahead',0,60)}
+        <div><label>Fuzz</label><select data-fc="fuzz" data-t="sel"><option value="1" ${fc.fuzz?'selected':''}>On (like Anki)</option><option value="0" ${fc.fuzz?'':'selected'}>Off</option></select></div>
+        <div><label>New card order</label><select data-fc="order" data-t="sel"><option value="mix" ${fc.order==='mix'?'selected':''}>Mix with reviews</option><option value="after" ${fc.order==='after'?'selected':''}>After reviews</option><option value="before" ${fc.order==='before'?'selected':''}>Before reviews</option></select></div>
+      </div>
+      <div class="small" style="margin:8px 0">Steps look like <b>1m 10m</b> or <b>1m 10m 1d</b> (m = minutes, h = hours, d = days). Leave relearning steps empty to skip relearning after a miss.</div>
+      <button class="ghost" data-act="fcreset">Reset to Anki defaults</button></details></div>`;
+}
+function setFc(el){
+  const k=el.dataset.fc,t=el.dataset.t||'num',fc=S.settings.fc=S.settings.fc||{};
+  fcOpen=true;
+  if(t==='steps'){const arr=parseSteps(el.value);if(arr===null||(k==='steps'&&!arr.length)){toast('Use steps like 1m 10m 1d');render();return;}fc[k]=el.value.trim();}
+  else if(t==='sel')fc[k]=k==='fuzz'?el.value==='1':el.value;
+  else{let n=parseFloat(el.value);if(isNaN(n))n=FCDEF[k];fc[k]=Math.max(+el.dataset.min,Math.min(+el.dataset.max,n));}
+  save();render();
+}
 function viewSettings(){
   const s=S.settings;
   return`
@@ -1586,6 +1765,7 @@ function viewSettings(){
       </div>
       <div class="small" style="margin-top:8px">The streak only counts days where you reach the daily goal. Earn a ❄️ freeze every 7-day streak (max 2). A freeze auto-covers missed days.</div>
     </div>
+    ${fcOptionsCard()}
     <div class="card"><h2>Appearance & sound</h2>
       <div style="margin-bottom:12px"><label>Accent colour</label><div class="row" style="gap:12px;padding:6px 4px 8px">${Object.keys(ACCENTS).map(k=>`<button class="swatch ${(ACCENTS[s.accent]?s.accent:'indigo')===k?'on':''}" data-act="accent" data-v="${k}" style="background:linear-gradient(135deg,${ACCENTS[k][0]},${ACCENTS[k][1]})" aria-label="${k}"></button>`).join('')}</div></div>
       <div class="row"><div class="grow"><label>Theme</label><select id="sTheme"><option value="auto" ${s.theme==='auto'?'selected':''}>Auto</option><option value="light" ${s.theme==='light'?'selected':''}>Light</option><option value="dark" ${s.theme==='dark'?'selected':''}>Dark</option></select></div>
@@ -1651,7 +1831,7 @@ document.addEventListener('click',e=>{
   const a=el.dataset.act,id=el.dataset.id,v=el.dataset.v;
   if(el.tagName==='INPUT'&&a!=='toggle'&&a!=='steptoggle')return;
   switch(a){
-    case'nav':view=v;animate=true;render();window.scrollTo(0,0);break;
+    case'nav':fcOpen=false;view=v;animate=true;render();window.scrollTo(0,0);break;
     case'mode':S.mode=v;save();render();break;
     case'askyes':{
       const x=S.tasks.find(t=>t.id===askDone);askDone=null;
@@ -1763,23 +1943,43 @@ document.addEventListener('click',e=>{
       S.lastSubject=s;save();render();toast(n+' cards added');break;}
     case'delcard':S.cards=S.cards.filter(x=>x.id!==id);save();render();break;
     case'rvstart':{
-      const sj=$('#rvSubj').value,t=today();
-      const q=S.cards.filter(c=>c.due<=t&&(!sj||c.subject===sj)).map(c=>c.id);
-      for(let i=q.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[q[i],q[j]]=[q[j],q[i]];}
-      if(!q.length){toast('Nothing due 🎉');break;}
-      rv={queue:q,i:0,again:0,good:0,flipped:false,done:false};render();break;}
+      fixCards();
+      const sj=$('#rvSubj').value;
+      rv={q:buildQueue(sj),subj:sj,cur:null,flipped:false,done:false,again:0,good:0,n:0,undo:null};
+      rv.cur=nextCard();
+      if(!rv.cur){rv=null;toast('Nothing due right now 🎉');break;}
+      render();break;}
     case'flip':{const r=document.querySelector('.rv');if(r&&rv){r.classList.toggle('fl');rv.flipped=r.classList.contains('fl');}break;}
     case'rate':{
-      if(!rv||!rv.flipped)break;
-      const cid=rv.queue[rv.i],c=S.cards.find(x=>x.id===cid);
+      if(!rv||!rv.flipped||!rv.cur)break;
+      const c=S.cards.find(x=>x.id===rv.cur);let leech=false;
       if(c){
-        if(v==='again'){c.box=1;c.due=today();rv.queue.push(cid);rv.again++;}
-        else{c.box=Math.min(5,c.box+(v==='easy'?2:1));c.due=dkey(addDays(new Date(),INT[c.box]));rv.good++;addXp(v==='easy'?2:1);sndTick();}
+        rv.undo={id:c.id,snap:JSON.stringify(c),nt:JSON.stringify(S.newToday||null),rt:JSON.stringify(S.revToday||null),xp:S.xp,reviewed:S.reviewed,again:rv.again,good:rv.good,n:rv.n,nextCur:null};
+        const t=aKey();
+        if(c.state==='new')bump('newToday',t);else if(c.state==='review')bump('revToday',t);
+        const o=applyAnswer(c,v);leech=!!o.leech;
+        if(v==='again')rv.again++;else{rv.good++;addXp(v==='easy'?2:1);sndTick();}
         S.reviewed++;
       }
-      rv.i++;rv.flipped=false;
-      if(rv.i>=rv.queue.length){rv.done=true;addXp(5);burst(100);buzz([30,40,60]);sndGoal();checkBadges();}
-      save();render();break;}
+      rv.n++;rv.flipped=false;rv.cur=nextCard();
+      if(rv.undo)rv.undo.nextCur=rv.cur;
+      if(!rv.cur){rv.done=true;addXp(5);burst(100);buzz([30,40,60]);sndGoal();checkBadges();}
+      save();render();
+      if(leech)toast('🩸 Leech: card suspended after '+c.lapses+' lapses');
+      break;}
+    case'rvundo':{
+      const u=rv&&rv.undo;if(!u)break;
+      const i=S.cards.findIndex(x=>x.id===u.id);if(i<0)break;
+      S.cards[i]=JSON.parse(u.snap);S.newToday=JSON.parse(u.nt);S.revToday=JSON.parse(u.rt);S.xp=u.xp;S.reviewed=u.reviewed;
+      rv.again=u.again;rv.good=u.good;rv.n=u.n;
+      const nc=u.nextCur&&S.cards.find(x=>x.id===u.nextCur);
+      if(nc&&nc.id!==u.id&&(nc.state==='new'||nc.state==='review')&&!rv.q.includes(nc.id))rv.q.unshift(nc.id);
+      rv.done=false;rv.cur=u.id;rv.flipped=false;rv.undo=null;save();render();break;}
+    case'rvsusp':{
+      const c=rv&&S.cards.find(x=>x.id===rv.cur);if(!c)break;
+      c.suspended=true;rv.undo=null;rv.flipped=false;rv.cur=nextCard();if(!rv.cur)rv.done=true;
+      save();render();toast('Card suspended. Unsuspend it from the card list.');break;}
+    case'fcreset':S.settings.fc={};save();render();toast('Flashcard options reset');break;
     case'rvquit':rv=null;render();break;
     case'addexam':{
       const t=$('#exTitle').value.trim(),d=$('#exDate').value;
@@ -1839,6 +2039,7 @@ document.addEventListener('change',e=>{
   const el=e.target,id=el.id,a=el.dataset.act;
   if(a==='subjcolor'){const x=S.subjects.find(s=>s.id===el.dataset.id);if(x){x.color=el.value;save();}return;}
   const num=(v,lo,hi,fb)=>{v=parseInt(v,10);return v>=lo&&v<=hi?v:fb;};
+  if(el.dataset.fc){setFc(el);return;}
   if(id==='sGoal'){S.settings.goal=num(el.value,1,720,S.settings.goal);save();render();}
   else if(id==='sFocus'){S.settings.focus=num(el.value,1,180,S.settings.focus);save();render();}
   else if(id==='sBrk'){S.settings.brk=num(el.value,1,60,S.settings.brk);save();render();}
