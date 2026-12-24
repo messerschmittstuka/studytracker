@@ -847,7 +847,17 @@ function examsCard(){
 
 /* ---------- learn: notes, flashcards, exams ---------- */
 const INT=[0,1,2,4,8,16];
-let learnTab='cards',openNote=null,noteQ='',noteSubj='',rv=null;
+let learnTab='cards',openNote=null,noteQ='',noteSubj='',rv=null,cardQ='',cardSubj='',cardStat='',cardMax=100;
+function cardRow(c){return `<div class="item row"><span class="dot" style="background:${subj(c.subject).color}"></span><div class="grow"><div style="font-weight:600">${esc(c.front)}</div><div class="small">${esc(c.back)} · ${cardStatus(c)}</div></div><button class="plain" data-act="cedit" data-id="${c.id}">✎</button></div>`;}
+function cardsListHtml(){
+  const q=cardQ.trim().toLowerCase();
+  const stOk=c=>!cardStat||(cardStat==='susp'?!!c.suspended:c.suspended?false:cardStat==='new'?c.state==='new':cardStat==='learn'?isLearn(c):c.state==='review');
+  const all=S.cards.filter(c=>(!cardSubj||c.subject===cardSubj)&&stOk(c)&&(!q||(c.front+' '+c.back).toLowerCase().includes(q))).sort((a,b)=>b.created-a.created);
+  const part=all.slice(0,cardMax),more=all.length-part.length;
+  if(!S.cards.length)return '<div class="empty">No cards yet. Add your first one above.</div>';
+  if(!all.length)return '<div class="empty">No cards match.</div>';
+  return `<div class="small" style="margin-bottom:4px">Showing ${part.length} of ${all.length}${all.length!==S.cards.length?' matching ('+S.cards.length+' total)':''}</div>`+part.map(cardRow).join('')+(more>0?`<div class="row" style="margin-top:10px"><button class="ghost grow" data-act="cardmore">Show ${Math.min(100,more)} more</button><button class="ghost grow" data-act="cardall">Show all (${all.length})</button></div>`:'');
+}
 function notesListHtml(){
   const q=noteQ.trim().toLowerCase();
   const list=S.notes.filter(n=>(!noteSubj||n.subject===noteSubj)&&(!q||(n.title+' '+n.body).toLowerCase().includes(q))).sort((a,b)=>b.ts-a.ts);
@@ -1027,7 +1037,6 @@ function learnCards(){
   }
   const cn=learnCounts(''),due=cn.total,act=S.cards.filter(c=>!c.suspended),susp=S.cards.length-act.length;
   const stt=[act.filter(c=>c.state==='new').length,act.filter(isLearn).length,act.filter(c=>c.state==='review'&&(c.ivl||1)<21).length,act.filter(c=>c.state==='review'&&(c.ivl||1)>=21).length],bm=Math.max(1,...stt);
-  const shown=S.cards.slice().sort((a,b)=>b.created-a.created).slice(0,40);
   return `<div class="card"><div class="sbox"><div><div class="big" style="color:#3b82f6">${cn.nw}</div><div class="small">new</div></div><div><div class="big" style="color:#e03131">${cn.ln}</div><div class="small">learning</div></div><div><div class="big" style="color:#2f9e5b">${cn.rvw}</div><div class="small">to review</div></div><div><div class="big">${S.cards.length}</div><div class="small">total</div></div></div>
     <div class="boxes" style="margin:14px 0 10px">${stt.map((n,i)=>`<div><b style="height:${n/bm*38}px;opacity:${.4+i*.18}"></b>${['New','Learning','Young','Mature'][i]} ${n}</div>`).join('')}</div>
     <div class="row"><div class="grow"><select id="rvSubj"><option value="">All subjects</option>${subjectOptions('')}</select></div><button data-act="rvstart" ${due?'':'disabled'}>Review ${due}</button></div>
@@ -1039,8 +1048,10 @@ function learnCards(){
       <details><summary>Add many at once</summary>
         <textarea id="cdBulk" rows="5" placeholder="One card per line:\nfront :: back\nCapital of France :: Paris"></textarea>
         <div class="row" style="margin-top:8px"><div class="grow"><select id="cdSubj2">${subjectOptions(S.lastSubject)}</select></div><button class="ghost" data-act="bulkcards">Add all</button></div></details></div>
-    <div class="card"><h2>All cards${S.cards.length>40?' (latest 40)':''}</h2>
-      ${shown.length?shown.map(c=>`<div class="item row"><span class="dot" style="background:${subj(c.subject).color}"></span><div class="grow"><div style="font-weight:600">${esc(c.front)}</div><div class="small">${esc(c.back)} · ${cardStatus(c)}</div></div><button class="plain" data-act="cedit" data-id="${c.id}">✎</button></div>`).join(''):'<div class="empty">No cards yet. Add your first one above.</div>'}</div>`;
+    <div class="card"><h2>All cards</h2>
+      <div class="row" style="margin-bottom:8px"><input id="cSearch" placeholder="Search cards…" value="${esc(cardQ)}"><select id="cfSubj" style="width:112px"><option value="">All</option>${subjectOptions(cardSubj)}</select></div>
+      <select id="cfStat" style="margin-bottom:8px"><option value="">All statuses</option><option value="new" ${cardStat==='new'?'selected':''}>New</option><option value="learn" ${cardStat==='learn'?'selected':''}>Learning</option><option value="review" ${cardStat==='review'?'selected':''}>Review</option><option value="susp" ${cardStat==='susp'?'selected':''}>Suspended</option></select>
+      <div id="cardsList">${cardsListHtml()}</div></div>`;
 }
 function learnExams(){
   const up=S.exams.filter(e=>examInfo(e).diff>=0).sort((a,b)=>a.date<b.date?-1:1);
@@ -2002,6 +2013,8 @@ document.addEventListener('click',e=>{
     case'sedit':openModal('session',id);break;
     case'eedit':openModal('exam',id);break;
     case'cedit':openModal('card',id);break;
+    case'cardmore':cardMax+=100;{const l=$('#cardsList');if(l)l.innerHTML=cardsListHtml();}break;
+    case'cardall':cardMax=1e9;{const l=$('#cardsList');if(l)l.innerHTML=cardsListHtml();}break;
     case'mclose':closeModal();break;
     case'msave':saveModal();break;
     case'mdel':deleteModal();break;
@@ -2073,10 +2086,12 @@ document.addEventListener('change',e=>{
   if(id==='sPetName'){S.pet.name=(t.value.trim()||'Mochi').slice(0,16);save();render();}
   else if(id==='sPetSp'){S.pet.species=t.value;save();render();}
   else if(id==='nfSubj'){noteSubj=t.value;const l=$('#notesList');if(l)l.innerHTML=notesListHtml();}
+  else if(id==='cfSubj'||id==='cfStat'){if(id==='cfSubj')cardSubj=t.value;else cardStat=t.value;cardMax=100;const l=$('#cardsList');if(l)l.innerHTML=cardsListHtml();}
 });
 document.addEventListener('input',e=>{
   const t=e.target;
   if(t.id==='nSearch'){noteQ=t.value;const l=$('#notesList');if(l)l.innerHTML=notesListHtml();}
+  else if(t.id==='cSearch'){cardQ=t.value;cardMax=100;const l=$('#cardsList');if(l)l.innerHTML=cardsListHtml();}
   else if(t.dataset&&t.dataset.nf){const n=S.notes.find(x=>x.id===t.dataset.id);if(n){n[t.dataset.nf]=t.value;save();}}
 });
 applyFreezes();
