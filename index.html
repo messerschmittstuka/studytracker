@@ -848,11 +848,11 @@ function examsCard(){
 /* ---------- learn: notes, flashcards, exams ---------- */
 const INT=[0,1,2,4,8,16];
 let learnTab='cards',openNote=null,noteQ='',noteSubj='',rv=null,cardQ='',cardSubj='',cardStat='',cardMax=100;
-function cardRow(c){return `<div class="item row"><span class="dot" style="background:${subj(c.subject).color}"></span><div class="grow"><div style="font-weight:600">${esc(c.front)}</div><div class="small">${esc(c.back)} · ${cardStatus(c)}</div></div><button class="plain" data-act="cedit" data-id="${c.id}">✎</button></div>`;}
+function cardRow(c){return `<div class="item row"><span class="dot" style="background:${deckOf(c).color}"></span><div class="grow"><div style="font-weight:600">${esc(c.front)}</div><div class="small">${esc(deckOf(c).name)} · ${esc(c.back)} · ${cardStatus(c)}</div></div><button class="plain" data-act="cedit" data-id="${c.id}">✎</button></div>`;}
 function cardsListHtml(){
   const q=cardQ.trim().toLowerCase();
   const stOk=c=>!cardStat||(cardStat==='susp'?!!c.suspended:c.suspended?false:cardStat==='new'?c.state==='new':cardStat==='learn'?isLearn(c):c.state==='review');
-  const all=S.cards.filter(c=>(!cardSubj||c.subject===cardSubj)&&stOk(c)&&(!q||(c.front+' '+c.back).toLowerCase().includes(q))).sort((a,b)=>b.created-a.created);
+  const all=S.cards.filter(c=>(!cardSubj||c.deck===cardSubj)&&stOk(c)&&(!q||(c.front+' '+c.back).toLowerCase().includes(q))).sort((a,b)=>b.created-a.created);
   const part=all.slice(0,cardMax),more=all.length-part.length;
   if(!S.cards.length)return '<div class="empty">No cards yet. Add your first one above.</div>';
   if(!all.length)return '<div class="empty">No cards match.</div>';
@@ -899,7 +899,18 @@ function ensureCard(c){
   if((c.box||1)>1){c.state='review';c.ivl=INT[Math.min(5,c.box)]||1;}else{c.state='new';c.ivl=0;}
   c.ease=2.5;c.step=0;c.dueAt=null;c.lapses=0;
 }
-function fixCards(){let ch=false;for(const c of S.cards)if(!c.state){ensureCard(c);ch=true;}if(ch)save();}
+function ensureDecks(){
+  if(!Array.isArray(S.decks))S.decks=[];let ch=false;
+  for(const c of S.cards){if(S.decks.some(d=>d.id===c.deck))continue;
+    const sb=subj(c.subject),nm=(sb&&sb.name)||'General';let d=S.decks.find(x=>x.name===nm);
+    if(!d){d={id:uid(),name:nm,color:(sb&&sb.color)||PALETTE[0]};S.decks.push(d);}
+    c.deck=d.id;ch=true;}
+  if(!S.decks.length){S.decks.push({id:uid(),name:'General',color:PALETTE[0]});ch=true;}
+  if(ch)save();
+}
+function deckOf(c){return S.decks.find(d=>d.id===c.deck)||S.decks[0];}
+function deckOptions(sel){return S.decks.map(d=>`<option value="${d.id}" ${d.id===sel?'selected':''}>${esc(d.name)}</option>`).join('');}
+function fixCards(){ensureDecks();let ch=false;for(const c of S.cards)if(!c.state){ensureCard(c);ch=true;}if(ch)save();}
 function fuzzIv(iv){
   if(iv<2)return iv;
   let lo,hi;
@@ -971,7 +982,7 @@ function newLeft(){const t=aKey();return Math.max(0,fcs().newPerDay-(S.newToday&
 function revLeft(){const t=aKey();return Math.max(0,fcs().revPerDay-(S.revToday&&S.revToday.d===t?S.revToday.n:0));}
 function bump(key,date){S[key]={d:date,n:(S[key]&&S[key].d===date?S[key].n:0)+1};}
 function buildQueue(sj){
-  const fc=fcs(),t=aKey(),sel=c=>!c.suspended&&(!sj||c.subject===sj);
+  const fc=fcs(),t=aKey(),sel=c=>!c.suspended&&(!sj||c.deck===sj);
   const rev=S.cards.filter(c=>c.state==='review'&&c.due<=t&&sel(c));
   for(let i=rev.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[rev[i],rev[j]]=[rev[j],rev[i]];}
   rev.sort((x,y)=>x.due<y.due?-1:x.due>y.due?1:0);
@@ -985,7 +996,7 @@ function buildQueue(sj){
   return out;
 }
 function nextCard(){
-  const now=Date.now(),fc=fcs(),sel=c=>!c.suspended&&(!rv.subj||c.subject===rv.subj);
+  const now=Date.now(),fc=fcs(),sel=c=>!c.suspended&&(!rv.subj||c.deck===rv.subj);
   const learn=S.cards.filter(c=>isLearn(c)&&c.dueAt!=null&&sel(c)).sort((a,b)=>a.dueAt-b.dueAt);
   const ready=learn.find(c=>c.dueAt<=now);if(ready)return ready.id;
   while(rv.q.length){const id=rv.q.shift(),c=S.cards.find(x=>x.id===id);if(c&&!c.suspended&&(c.state==='new'||c.state==='review'))return id;}
@@ -1001,7 +1012,7 @@ function cardStatus(c){
 }
 function learnCounts(subjId){
   fixCards();
-  const t=aKey(),sel=c=>!c.suspended&&(!subjId||c.subject===subjId),de=dayEnd();
+  const t=aKey(),sel=c=>!c.suspended&&(!subjId||c.deck===subjId),de=dayEnd();
   const nw=Math.min(newLeft(),S.cards.filter(c=>c.state==='new'&&sel(c)).length);
   const ln=S.cards.filter(c=>isLearn(c)&&sel(c)&&(c.dueAt==null||c.dueAt<de)).length;
   const rvw=Math.min(revLeft(),S.cards.filter(c=>c.state==='review'&&c.due<=t&&sel(c)).length);
@@ -1010,15 +1021,15 @@ function learnCounts(subjId){
 function learnCards(){
   fixCards();
   if(rv&&rv.done){
-    const tot=rv.good+rv.again,pend=S.cards.filter(c=>isLearn(c)&&!c.suspended&&c.dueAt!=null&&c.dueAt<dayEnd()&&(!rv.subj||c.subject===rv.subj));
+    const tot=rv.good+rv.again,pend=S.cards.filter(c=>isLearn(c)&&!c.suspended&&c.dueAt!=null&&c.dueAt<dayEnd()&&(!rv.subj||c.deck===rv.subj));
     const mins=pend.length?Math.max(1,Math.ceil((Math.min(...pend.map(c=>c.dueAt))-Date.now())/60000)):0;
     return `<div class="card" style="text-align:center"><div class="big">🎉 Session done!</div><div class="sub" style="margin-top:6px">${tot} answers · ${rv.good} remembered · ${rv.again} again</div>${pend.length?`<div class="small">${pend.length} card${pend.length>1?'s':''} still in learning, due again in about ${mins} min</div>`:''}<div class="small">+5 XP bonus</div><div class="row" style="margin-top:12px;justify-content:center"><button class="ghost" data-act="rvundo" ${rv.undo?'':'disabled'}>↶ Undo last</button><button data-act="rvquit">Back to cards</button></div></div>`;
   }
   if(rv){
-    const c=S.cards.find(x=>x.id===rv.cur),sb=subj(c?c.subject:'');
+    const c=S.cards.find(x=>x.id===rv.cur),sb=c?deckOf(c):{name:''};
     if(!c){rv.cur=nextCard();if(!rv.cur)rv.done=true;return learnCards();}
     ensureCard(c);
-    const q=rv.q.map(id=>S.cards.find(x=>x.id===id)).filter(x=>x&&!x.suspended),sel=x=>!x.suspended&&(!rv.subj||x.subject===rv.subj),de=dayEnd();
+    const q=rv.q.map(id=>S.cards.find(x=>x.id===id)).filter(x=>x&&!x.suspended),sel=x=>!x.suspended&&(!rv.subj||x.deck===rv.subj),de=dayEnd();
     const nN=q.filter(x=>x.state==='new').length+(c.state==='new'?1:0);
     const nL=S.cards.filter(x=>isLearn(x)&&sel(x)&&(x.dueAt==null||x.dueAt<de)).length;
     const nR=q.filter(x=>x.state==='review').length+(c.state==='review'?1:0);
@@ -1039,17 +1050,19 @@ function learnCards(){
   const stt=[act.filter(c=>c.state==='new').length,act.filter(isLearn).length,act.filter(c=>c.state==='review'&&(c.ivl||1)<21).length,act.filter(c=>c.state==='review'&&(c.ivl||1)>=21).length],bm=Math.max(1,...stt);
   return `<div class="card"><div class="sbox"><div><div class="big" style="color:#3b82f6">${cn.nw}</div><div class="small">new</div></div><div><div class="big" style="color:#e03131">${cn.ln}</div><div class="small">learning</div></div><div><div class="big" style="color:#2f9e5b">${cn.rvw}</div><div class="small">to review</div></div><div><div class="big">${S.cards.length}</div><div class="small">total</div></div></div>
     <div class="boxes" style="margin:14px 0 10px">${stt.map((n,i)=>`<div><b style="height:${n/bm*38}px;opacity:${.4+i*.18}"></b>${['New','Learning','Young','Mature'][i]} ${n}</div>`).join('')}</div>
-    <div class="row"><div class="grow"><select id="rvSubj"><option value="">All subjects</option>${subjectOptions('')}</select></div><button data-act="rvstart" ${due?'':'disabled'}>Review ${due}</button></div>
+    <button data-act="rvstart" data-id="" style="width:100%" ${due?'':'disabled'}>Study all decks · ${due} due</button>
     <div class="small" style="margin-top:8px">Works like Anki: learning steps, ease, fuzz, leech suspending and undo. Daily limits and every Anki option are in Settings → Flashcards.${susp?` · ${susp} suspended`:''}</div></div>
+    <div class="card"><div class="row between"><h2 style="margin:0">Decks</h2><button class="ghost" data-act="newdeck">+ New deck</button></div>
+      ${S.decks.map(d=>{const k=learnCounts(d.id),n=S.cards.filter(c=>c.deck===d.id).length;return `<div class="item row"><span class="dot" style="background:${d.color}"></span><div class="grow"><div style="font-weight:600">${esc(d.name)}</div><div class="small">${n} card${n===1?'':'s'} · <span style="color:#3b82f6">${k.nw} new</span> · <span style="color:#e03131">${k.ln} learning</span> · <span style="color:#2f9e5b">${k.rvw} due</span></div></div><button data-act="rvstart" data-id="${d.id}" ${k.total?'':'disabled'}>Study</button><button class="plain" data-act="deckedit" data-id="${d.id}">✎</button></div>`;}).join('')}</div>
     <div class="card"><h2>New card</h2>
       <input id="cdFront" placeholder="Front (question)" maxlength="200" style="margin-bottom:8px">
       <textarea id="cdBack" rows="2" placeholder="Back (answer)"></textarea>
-      <div class="row" style="margin-top:8px"><div class="grow"><select id="cdSubj">${subjectOptions(S.lastSubject)}</select></div><button data-act="addcard">Add card</button></div>
+      <div class="row" style="margin-top:8px"><div class="grow"><select id="cdSubj">${deckOptions(S.lastDeck)}</select></div><button data-act="addcard">Add card</button></div>
       <details><summary>Add many at once</summary>
         <textarea id="cdBulk" rows="5" placeholder="One card per line:\nfront :: back\nCapital of France :: Paris"></textarea>
-        <div class="row" style="margin-top:8px"><div class="grow"><select id="cdSubj2">${subjectOptions(S.lastSubject)}</select></div><button class="ghost" data-act="bulkcards">Add all</button></div></details></div>
+        <div class="row" style="margin-top:8px"><div class="grow"><select id="cdSubj2">${deckOptions(S.lastDeck)}</select></div><button class="ghost" data-act="bulkcards">Add all</button></div></details></div>
     <div class="card"><h2>All cards</h2>
-      <div class="row" style="margin-bottom:8px"><input id="cSearch" placeholder="Search cards…" value="${esc(cardQ)}"><select id="cfSubj" style="width:112px"><option value="">All</option>${subjectOptions(cardSubj)}</select></div>
+      <div class="row" style="margin-bottom:8px"><input id="cSearch" placeholder="Search cards…" value="${esc(cardQ)}"><select id="cfSubj" style="width:130px"><option value="">All decks</option>${deckOptions(cardSubj)}</select></div>
       <select id="cfStat" style="margin-bottom:8px"><option value="">All statuses</option><option value="new" ${cardStat==='new'?'selected':''}>New</option><option value="learn" ${cardStat==='learn'?'selected':''}>Learning</option><option value="review" ${cardStat==='review'?'selected':''}>Review</option><option value="susp" ${cardStat==='susp'?'selected':''}>Suspended</option></select>
       <div id="cardsList">${cardsListHtml()}</div></div>`;
 }
@@ -1176,12 +1189,20 @@ function modalBody(){
       <div class="row f"><div class="grow"><label>Subject</label><select id="m_subj">${subjectOptions(e.subject)}</select></div><div class="grow"><label>Date</label><input id="m_date" type="date" value="${e.date}"></div></div>
       <div class="f"><label>Study target (hours)</label><input id="m_target" type="number" min="1" max="200" value="${e.target||10}"></div>${modalBtns()}`;
   }
+  if(m.type==='deck'){
+    const d=m.id?S.decks.find(t=>t.id===m.id):null;if(m.id&&!d)return'';
+    const n=d?S.cards.filter(c=>c.deck===d.id).length:0;
+    return `<h3>${d?'Edit deck':'New deck'}</h3>
+      <div class="f"><label>Name</label><input id="m_name" maxlength="40" placeholder="e.g. Biology – Cell structure" value="${d?esc(d.name):''}"></div>
+      <div class="f"><label>Colour</label><div class="row" id="m_cols" style="gap:12px;flex-wrap:wrap;padding:4px 4px 6px">${EV_COLORS.map(c=>`<button class="swatch ${c===evColor?'on':''}" data-act="evcolor" data-v="${c}" style="background:${c}"></button>`).join('')}</div></div>
+      ${d?`<div class="small" style="margin-bottom:6px">${n} card${n===1?'':'s'} in this deck. Deleting the deck deletes its cards.</div>`:''}${modalBtns(!d||S.decks.length<2)}`;
+  }
   if(m.type==='card'){
     const c=S.cards.find(t=>t.id===m.id);if(!c)return'';
     return `<h3>Edit card</h3>
       <div class="f"><label>Front</label><input id="m_front" value="${esc(c.front)}" maxlength="200"></div>
       <div class="f"><label>Back</label><textarea id="m_back" rows="3">${esc(c.back)}</textarea></div>
-      <div class="f"><label>Subject</label><select id="m_subj">${subjectOptions(c.subject)}</select></div>
+      <div class="f"><label>Deck</label><select id="m_subj">${deckOptions(c.deck)}</select></div>
       <div class="f"><label style="display:flex;align-items:center;gap:8px"><input id="m_susp" type="checkbox" style="width:auto" ${c.suspended?'checked':''}> Suspended (hide from reviews)</label></div>
       <div class="small" style="margin-bottom:6px">${esc(cardStatus(c))}${c.lapses?' · '+c.lapses+' lapse'+(c.lapses>1?'s':''):''}${c.state==='review'?' · ease '+Math.round((c.ease||2.5)*100)+'%':''}</div>${modalBtns()}`;
   }
@@ -1223,10 +1244,14 @@ function saveModal(){
     const e=S.exams.find(t=>t.id===m.id);if(!e)return closeModal();
     const title=v('m_title').trim(),date=v('m_date');if(!title||!date){toast('Add a name and a date');return;}
     Object.assign(e,{title,date,subject:v('m_subj'),target:Math.max(1,parseFloat(v('m_target'))||10)});
+  }else if(m.type==='deck'){
+    const name=v('m_name').trim();if(!name){toast('Give the deck a name');return;}
+    if(m.id){const d=S.decks.find(t=>t.id===m.id);if(d){d.name=name;d.color=evColor;}}
+    else{const d={id:uid(),name,color:evColor};S.decks.push(d);S.lastDeck=d.id;}
   }else if(m.type==='card'){
     const c=S.cards.find(t=>t.id===m.id);if(!c)return closeModal();
     const f=v('m_front').trim(),b=v('m_back').trim();if(!f||!b){toast('Fill in both sides');return;}
-    Object.assign(c,{front:f,back:b,subject:v('m_subj')});const sp=$('#m_susp');if(sp){c.suspended=sp.checked;if(!sp.checked)c.leech=false;}
+    Object.assign(c,{front:f,back:b,deck:v('m_subj')});const sp=$('#m_susp');if(sp){c.suspended=sp.checked;if(!sp.checked)c.leech=false;}
   }else if(m.type==='event'){
     const title=v('m_title').trim(),date=v('m_date');
     if(!title){toast('Give the event a title');return;}
@@ -1243,12 +1268,13 @@ function saveModal(){
   save();closeModal();render();toast('Saved ✓');
 }
 function deleteModal(){
-  if(!modal||!confirm('Delete this? This cannot be undone.'))return;
+  if(!modal||!confirm(modal.type==='deck'?'Delete this deck and all its cards? This cannot be undone.':'Delete this? This cannot be undone.'))return;
   const m=modal;
   if(m.type==='task')S.tasks=S.tasks.filter(x=>x.id!==m.id);
   else if(m.type==='session')S.sessions=S.sessions.filter(x=>x.id!==m.id);
   else if(m.type==='exam')S.exams=S.exams.filter(x=>x.id!==m.id);
   else if(m.type==='card')S.cards=S.cards.filter(x=>x.id!==m.id);
+  else if(m.type==='deck'){if(S.decks.length<2){toast('Keep at least one deck');return;}S.cards=S.cards.filter(x=>x.deck!==m.id);S.decks=S.decks.filter(x=>x.id!==m.id);if(cardSubj===m.id)cardSubj='';}
   else if(m.type==='event')S.events=S.events.filter(x=>x.id!==m.id);
   save();closeModal();render();
 }
@@ -1940,22 +1966,22 @@ document.addEventListener('click',e=>{
     case'addcard':{
       const f=$('#cdFront').value.trim(),b=$('#cdBack').value.trim();
       if(!f||!b){toast('Fill in both sides');break;}
-      S.lastSubject=$('#cdSubj').value;
-      S.cards.push({id:uid(),subject:S.lastSubject,front:f,back:b,box:1,due:today(),created:Date.now()});
+      S.lastDeck=$('#cdSubj').value;
+      S.cards.push({id:uid(),deck:S.lastDeck,subject:S.lastSubject,front:f,back:b,box:1,due:today(),created:Date.now()});
       save();render();$('#cdFront').focus();toast('Card added 🃏');break;}
     case'bulkcards':{
       const s=$('#cdSubj2').value;let n=0;
       for(const ln of $('#cdBulk').value.split('\n')){
         const i=ln.indexOf('::');if(i<1)continue;
         const f=ln.slice(0,i).trim(),b=ln.slice(i+2).trim();
-        if(f&&b){S.cards.push({id:uid(),subject:s,front:f,back:b,box:1,due:today(),created:Date.now()+n});n++;}
+        if(f&&b){S.cards.push({id:uid(),deck:s,subject:S.lastSubject,front:f,back:b,box:1,due:today(),created:Date.now()+n});n++;}
       }
       if(!n){toast('Use the format: front :: back');break;}
-      S.lastSubject=s;save();render();toast(n+' cards added');break;}
+      S.lastDeck=s;save();render();toast(n+' cards added');break;}
     case'delcard':S.cards=S.cards.filter(x=>x.id!==id);save();render();break;
     case'rvstart':{
       fixCards();
-      const sj=$('#rvSubj').value;
+      const sj=id||'';
       rv={q:buildQueue(sj),subj:sj,cur:null,flipped:false,done:false,again:0,good:0,n:0,undo:null};
       rv.cur=nextCard();
       if(!rv.cur){rv=null;toast('Nothing due right now 🎉');break;}
@@ -2013,6 +2039,8 @@ document.addEventListener('click',e=>{
     case'sedit':openModal('session',id);break;
     case'eedit':openModal('exam',id);break;
     case'cedit':openModal('card',id);break;
+    case'newdeck':evColor=EV_COLORS[S.decks.length%EV_COLORS.length];openModal('deck',null);break;
+    case'deckedit':{const d=S.decks.find(x=>x.id===id);if(d)evColor=d.color;openModal('deck',id);break;}
     case'cardmore':cardMax+=100;{const l=$('#cardsList');if(l)l.innerHTML=cardsListHtml();}break;
     case'cardall':cardMax=1e9;{const l=$('#cardsList');if(l)l.innerHTML=cardsListHtml();}break;
     case'mclose':closeModal();break;
