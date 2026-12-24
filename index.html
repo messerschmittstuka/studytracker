@@ -880,7 +880,7 @@ function learnNotes(){
     <div class="card"><div class="row" style="margin-bottom:6px"><input id="nSearch" placeholder="Search notes…" value="${esc(noteQ)}"><select id="nfSubj" style="width:130px"><option value="">All</option>${subjectOptions(noteSubj)}</select></div><div id="notesList">${notesListHtml()}</div></div>`;
 }
 /* ---------- Anki-style scheduler ---------- */
-const FCDEF={newPerDay:20,revPerDay:200,steps:'1m 10m',relearn:'10m',grad:1,easyIv:4,startEase:250,easyBonus:130,hardIv:120,ivlMod:100,newIvl:0,minIvl:1,maxIvl:36500,leech:8,fuzz:true,order:'mix',ahead:20};
+const FCDEF={newPerDay:20,revPerDay:200,steps:'1m 10m',relearn:'10m',grad:1,easyIv:4,startEase:250,easyBonus:130,hardIv:120,ivlMod:100,newIvl:0,minIvl:1,maxIvl:36500,leech:8,fuzz:true,order:'mix',ahead:20,mode:'review',batchSize:5};
 const MINEASE=1.3;
 const fcs=()=>Object.assign({},FCDEF,S.settings.fc||{});
 function parseSteps(str){
@@ -999,6 +999,13 @@ function nextCard(){
   const now=Date.now(),fc=fcs(),sel=c=>!c.suspended&&(!rv.subj||c.deck===rv.subj);
   const learn=S.cards.filter(c=>isLearn(c)&&c.dueAt!=null&&sel(c)).sort((a,b)=>a.dueAt-b.dueAt);
   const ready=learn.find(c=>c.dueAt<=now);if(ready)return ready.id;
+  const take=()=>{while(rv.q.length){const id=rv.q.shift(),c=S.cards.find(x=>x.id===id);if(c&&!c.suspended&&(c.state==='new'||c.state==='review'))return id;}return null;};
+  if(rv.batch){
+    const id=take();if(id)return id;
+    if(learn.length)return learn[0].id;
+    if(rv.pool&&rv.pool.length){rv.q=rv.pool.splice(0,Math.max(1,fc.batchSize|0));return take();}
+    return null;
+  }
   while(rv.q.length){const id=rv.q.shift(),c=S.cards.find(x=>x.id===id);if(c&&!c.suspended&&(c.state==='new'||c.state==='review'))return id;}
   const ahead=learn.find(c=>c.dueAt<=now+fc.ahead*60000);
   return ahead?ahead.id:null;
@@ -1010,6 +1017,7 @@ function cardStatus(c){
   if(isLearn(c))return 'Learning';
   return 'Review · '+(c.due<=aKey()?'due now':'next '+parse(c.due).toLocaleDateString(undefined,{day:'numeric',month:'short'}));
 }
+function studyN(k){return fcs().mode==='batch'?k.nw+k.ln:k.total;}
 function learnCounts(subjId){
   fixCards();
   const t=aKey(),sel=c=>!c.suspended&&(!subjId||c.deck===subjId),de=dayEnd();
@@ -1030,7 +1038,7 @@ function learnCards(){
     if(!c){rv.cur=nextCard();if(!rv.cur)rv.done=true;return learnCards();}
     ensureCard(c);
     const q=rv.q.map(id=>S.cards.find(x=>x.id===id)).filter(x=>x&&!x.suspended),sel=x=>!x.suspended&&(!rv.subj||x.deck===rv.subj),de=dayEnd();
-    const nN=q.filter(x=>x.state==='new').length+(c.state==='new'?1:0);
+    const nN=q.filter(x=>x.state==='new').length+(c.state==='new'?1:0)+(rv.pool?rv.pool.length:0);
     const nL=S.cards.filter(x=>isLearn(x)&&sel(x)&&(x.dueAt==null||x.dueAt<de)).length;
     const nR=q.filter(x=>x.state==='review').length+(c.state==='review'?1:0);
     const left=nN+nL+nR;
@@ -1050,10 +1058,11 @@ function learnCards(){
   const stt=[act.filter(c=>c.state==='new').length,act.filter(isLearn).length,act.filter(c=>c.state==='review'&&(c.ivl||1)<21).length,act.filter(c=>c.state==='review'&&(c.ivl||1)>=21).length],bm=Math.max(1,...stt);
   return `<div class="card"><div class="sbox"><div><div class="big" style="color:#3b82f6">${cn.nw}</div><div class="small">new</div></div><div><div class="big" style="color:#e03131">${cn.ln}</div><div class="small">learning</div></div><div><div class="big" style="color:#2f9e5b">${cn.rvw}</div><div class="small">to review</div></div><div><div class="big">${S.cards.length}</div><div class="small">total</div></div></div>
     <div class="boxes" style="margin:14px 0 10px">${stt.map((n,i)=>`<div><b style="height:${n/bm*38}px;opacity:${.4+i*.18}"></b>${['New','Learning','Young','Mature'][i]} ${n}</div>`).join('')}</div>
-    <button data-act="rvstart" data-id="" style="width:100%" ${due?'':'disabled'}>Study all decks · ${due} due</button>
+    <div class="seg" style="margin-bottom:10px"><button data-act="fcmode" data-v="review" class="${fcs().mode!=='batch'?'on':''}">🔁 Review</button><button data-act="fcmode" data-v="batch" class="${fcs().mode==='batch'?'on':''}">🌱 Learn new (batches of ${fcs().batchSize})</button></div>
+    <button data-act="rvstart" data-id="" style="width:100%" ${studyN(cn)?'':'disabled'}>${fcs().mode==='batch'?`Learn new cards · ${studyN(cn)}`:`Study all decks · ${due} due`}</button>
     <div class="small" style="margin-top:8px">Works like Anki: learning steps, ease, fuzz, leech suspending and undo. Daily limits and every Anki option are in Settings → Flashcards.${susp?` · ${susp} suspended`:''}</div></div>
     <div class="card"><div class="row between"><h2 style="margin:0">Decks</h2><button class="ghost" data-act="newdeck">+ New deck</button></div>
-      ${S.decks.map(d=>{const k=learnCounts(d.id),n=S.cards.filter(c=>c.deck===d.id).length;return `<div class="item row"><span class="dot" style="background:${d.color}"></span><div class="grow"><div style="font-weight:600">${esc(d.name)}</div><div class="small">${n} card${n===1?'':'s'} · <span style="color:#3b82f6">${k.nw} new</span> · <span style="color:#e03131">${k.ln} learning</span> · <span style="color:#2f9e5b">${k.rvw} due</span></div></div><button data-act="rvstart" data-id="${d.id}" ${k.total?'':'disabled'}>Study</button><button class="plain" data-act="deckedit" data-id="${d.id}">✎</button></div>`;}).join('')}</div>
+      ${S.decks.map(d=>{const k=learnCounts(d.id),n=S.cards.filter(c=>c.deck===d.id).length;return `<div class="item row"><span class="dot" style="background:${d.color}"></span><div class="grow"><div style="font-weight:600">${esc(d.name)}</div><div class="small">${n} card${n===1?'':'s'} · <span style="color:#3b82f6">${k.nw} new</span> · <span style="color:#e03131">${k.ln} learning</span> · <span style="color:#2f9e5b">${k.rvw} due</span></div></div><button data-act="rvstart" data-id="${d.id}" ${studyN(k)?'':'disabled'}>${fcs().mode==='batch'?'Learn':'Study'}</button><button class="plain" data-act="deckedit" data-id="${d.id}">✎</button></div>`;}).join('')}</div>
     <div class="card"><h2>New card</h2>
       <input id="cdFront" placeholder="Front (question)" maxlength="200" style="margin-bottom:8px">
       <textarea id="cdBack" rows="2" placeholder="Back (answer)"></textarea>
@@ -1764,8 +1773,12 @@ function fcOptionsCard(){
   const fc=fcs();
   const num=(label,k,lo,hi,step)=>`<div><label>${label}</label><input type="number" inputmode="decimal" data-fc="${k}" data-min="${lo}" data-max="${hi}" step="${step||1}" value="${fc[k]}"></div>`;
   const txt=(label,k)=>`<div><label>${label}</label><input data-fc="${k}" data-t="steps" value="${esc(fc[k])}" placeholder="1m 10m"></div>`;
-  return `<div class="card"><h2>Flashcards (Anki-style)</h2>
-    <div class="fcg">${num('New cards per day','newPerDay',0,9999)}${num('Max reviews per day','revPerDay',0,9999)}</div>
+  return `<div class="card"><h2>Flashcards</h2>
+    <label>Study mode</label>
+    <select data-fc="mode" data-t="sel" style="margin-bottom:6px"><option value="review" ${fc.mode!=='batch'?'selected':''}>Review mode: Anki-style spacing, for upkeep</option><option value="batch" ${fc.mode==='batch'?'selected':''}>Batch mode: learn new cards in small groups</option></select>
+    <div class="small" style="margin-bottom:10px">${fc.mode==='batch'?'Batch mode shows a few new cards, drills them until each one passes its learning steps, then brings in the next batch. Due reviews are left out, so switch back to Review mode for those.':'Review mode is the normal Anki-style flow: reviews that are due, with new cards mixed in.'}</div>
+    <div class="fcg">${num('Batch size (cards)','batchSize',2,30)}</div>
+    <div class="fcg" style="margin-top:10px">${num('New cards per day','newPerDay',0,9999)}${num('Max reviews per day','revPerDay',0,9999)}</div>
     <div class="small" style="margin:8px 0">Today's new cards: ${(S.newToday&&S.newToday.d===aKey()?S.newToday.n:0)} of ${fc.newPerDay} used. The day resets at 4 am, like Anki.</div>
     <details ${fcOpen?'open':''}><summary>Advanced options</summary>
       <div class="fcg" style="margin-top:10px">
@@ -1983,6 +1996,11 @@ document.addEventListener('click',e=>{
       fixCards();
       const sj=id||'';
       rv={q:buildQueue(sj),subj:sj,cur:null,flipped:false,done:false,again:0,good:0,n:0,undo:null};
+      if(fcs().mode==='batch'){
+        rv.batch=true;
+        rv.pool=S.cards.filter(c=>c.state==='new'&&!c.suspended&&(!sj||c.deck===sj)).sort((a,b)=>a.created-b.created).slice(0,newLeft()).map(c=>c.id);
+        rv.q=rv.pool.splice(0,Math.max(1,fcs().batchSize|0));
+      }
       rv.cur=nextCard();
       if(!rv.cur){rv=null;toast('Nothing due right now 🎉');break;}
       render();break;}
@@ -2016,7 +2034,8 @@ document.addEventListener('click',e=>{
       const c=rv&&S.cards.find(x=>x.id===rv.cur);if(!c)break;
       c.suspended=true;rv.undo=null;rv.flipped=false;rv.cur=nextCard();if(!rv.cur)rv.done=true;
       save();render();toast('Card suspended. Unsuspend it from the card list.');break;}
-    case'fcreset':S.settings.fc={};save();render();toast('Flashcard options reset');break;
+    case'fcreset':{const m=fcs().mode,bs=fcs().batchSize;S.settings.fc={mode:m,batchSize:bs};}save();render();toast('Flashcard options reset');break;
+    case'fcmode':{const fc=S.settings.fc=S.settings.fc||{};fc.mode=v==='batch'?'batch':'review';save();render();break;}
     case'rvquit':rv=null;render();break;
     case'addexam':{
       const t=$('#exTitle').value.trim(),d=$('#exDate').value;
