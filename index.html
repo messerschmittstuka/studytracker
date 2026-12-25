@@ -995,7 +995,9 @@ function buildQueue(sj){
   }
   return out;
 }
+function shuffle(a){a=a.slice();for(let i=a.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[a[i],a[j]]=[a[j],a[i]];}return a;}
 function nextCard(){
+  if(rv.practice)return rv.q.length?rv.q.shift():null;
   const now=Date.now(),fc=fcs(),sel=c=>!c.suspended&&(!rv.subj||c.deck===rv.subj);
   const learn=S.cards.filter(c=>isLearn(c)&&c.dueAt!=null&&sel(c)).sort((a,b)=>a.dueAt-b.dueAt);
   const ready=learn.find(c=>c.dueAt<=now);if(ready)return ready.id;
@@ -1029,6 +1031,7 @@ function learnCounts(subjId){
 function learnCards(){
   fixCards();
   if(rv&&rv.done){
+    if(rv.practice)return `<div class="card" style="text-align:center"><div class="big">✅ Practice done</div><div class="sub" style="margin-top:6px">${rv.n} answers · ${rv.good} got it · ${rv.again} again</div><div class="small" style="margin-top:6px">Practice does not change your review schedule.</div><div class="row" style="margin-top:12px;justify-content:center"><button class="ghost" data-act="rvpractice" data-id="${rv.subj}">Practice again</button><button data-act="rvquit">Back to cards</button></div></div>`;
     const tot=rv.good+rv.again,pend=S.cards.filter(c=>isLearn(c)&&!c.suspended&&c.dueAt!=null&&c.dueAt<dayEnd()&&(!rv.subj||c.deck===rv.subj));
     const mins=pend.length?Math.max(1,Math.ceil((Math.min(...pend.map(c=>c.dueAt))-Date.now())/60000)):0;
     return `<div class="card" style="text-align:center"><div class="big">🎉 Session done!</div><div class="sub" style="margin-top:6px">${tot} answers · ${rv.good} remembered · ${rv.again} again</div>${pend.length?`<div class="small">${pend.length} card${pend.length>1?'s':''} still in learning, due again in about ${mins} min</div>`:''}<div class="small">+5 XP bonus</div><div class="row" style="margin-top:12px;justify-content:center"><button class="ghost" data-act="rvundo" ${rv.undo?'':'disabled'}>↶ Undo last</button><button data-act="rvquit">Back to cards</button></div></div>`;
@@ -1037,6 +1040,17 @@ function learnCards(){
     const c=S.cards.find(x=>x.id===rv.cur),sb=c?deckOf(c):{name:''};
     if(!c){rv.cur=nextCard();if(!rv.cur)rv.done=true;return learnCards();}
     ensureCard(c);
+    if(rv.practice){
+      const L=Math.max(c.front.length,c.back.length),fs=L>220?14:L>140?16:L>70?18:20,fh=Math.max(210,Math.min(380,150+L*.7)),left=rv.q.length+1;
+      return `<div class="card"><div class="row between"><div class="small"><b>Practice</b> · ${left} left · schedule unchanged</div><button class="plain" data-act="rvquit">Quit</button></div>
+      <div class="bar"><b style="width:${rv.n/Math.max(1,rv.n+left)*100}%;background:var(--accent)"></b></div>
+      <div class="rv ${rv.flipped?'fl':''}">
+        <div class="fcwrap" data-act="flip"><div class="fc" style="--fs:${fs}px;--fh:${fh}px">
+          <div class="face front"><small>${esc(sb.name)} · tap to flip</small>${esc(c.front)}</div>
+          <div class="face back"><small>Answer</small>${esc(c.back)}</div></div></div>
+        <div class="row rate"><button class="again" data-act="rate" data-v="again">Again</button><button data-act="rate" data-v="good">Got it</button></div>
+      </div></div>`;
+    }
     const q=rv.q.map(id=>S.cards.find(x=>x.id===id)).filter(x=>x&&!x.suspended),sel=x=>!x.suspended&&(!rv.subj||x.deck===rv.subj),de=dayEnd();
     const nN=q.filter(x=>x.state==='new').length+(c.state==='new'?1:0)+(rv.pool?rv.pool.length:0);
     const nL=S.cards.filter(x=>isLearn(x)&&sel(x)&&(x.dueAt==null||x.dueAt<de)).length;
@@ -1059,10 +1073,11 @@ function learnCards(){
   return `<div class="card"><div class="sbox"><div><div class="big" style="color:#3b82f6">${cn.nw}</div><div class="small">new</div></div><div><div class="big" style="color:#e03131">${cn.ln}</div><div class="small">learning</div></div><div><div class="big" style="color:#2f9e5b">${cn.rvw}</div><div class="small">to review</div></div><div><div class="big">${S.cards.length}</div><div class="small">total</div></div></div>
     <div class="boxes" style="margin:14px 0 10px">${stt.map((n,i)=>`<div><b style="height:${n/bm*38}px;opacity:${.4+i*.18}"></b>${['New','Learning','Young','Mature'][i]} ${n}</div>`).join('')}</div>
     <div class="seg" style="margin-bottom:10px"><button data-act="fcmode" data-v="review" class="${fcs().mode!=='batch'?'on':''}">🔁 Review</button><button data-act="fcmode" data-v="batch" class="${fcs().mode==='batch'?'on':''}">🌱 Learn new (batches of ${fcs().batchSize})</button></div>
-    <button data-act="rvstart" data-id="" style="width:100%" ${studyN(cn)?'':'disabled'}>${fcs().mode==='batch'?`Learn new cards · ${studyN(cn)}`:`Study all decks · ${due} due`}</button>
+    ${fcs().mode==='batch'?`<div class="row"><button class="grow" data-act="rvstart" data-id="" data-m="batch" ${studyN(cn)?'':'disabled'}>🌱 Learn new · ${studyN(cn)}</button><button class="ghost grow" data-act="rvstart" data-id="" data-m="revonly" ${cn.rvw?'':'disabled'}>🔁 Review · ${cn.rvw} due</button></div>`:`<button data-act="rvstart" data-id="" style="width:100%" ${studyN(cn)?'':'disabled'}>Study all decks · ${due} due</button>`}
+    <button class="plain" style="width:100%;margin-top:6px;color:var(--accent)" data-act="rvpractice" data-id="" ${S.cards.some(c=>!c.suspended)?'':'disabled'}>Practice all cards (does not change the schedule)</button>
     <div class="small" style="margin-top:8px">Works like Anki: learning steps, ease, fuzz, leech suspending and undo. Daily limits and every Anki option are in Settings → Flashcards.${susp?` · ${susp} suspended`:''}</div></div>
     <div class="card"><div class="row between"><h2 style="margin:0">Decks</h2><button class="ghost" data-act="newdeck">+ New deck</button></div>
-      ${S.decks.map(d=>{const k=learnCounts(d.id),n=S.cards.filter(c=>c.deck===d.id).length;return `<div class="item row"><span class="dot" style="background:${d.color}"></span><div class="grow"><div style="font-weight:600">${esc(d.name)}</div><div class="small">${n} card${n===1?'':'s'} · <span style="color:#3b82f6">${k.nw} new</span> · <span style="color:#e03131">${k.ln} learning</span> · <span style="color:#2f9e5b">${k.rvw} due</span></div></div><button data-act="rvstart" data-id="${d.id}" ${studyN(k)?'':'disabled'}>${fcs().mode==='batch'?'Learn':'Study'}</button><button class="plain" data-act="deckedit" data-id="${d.id}">✎</button></div>`;}).join('')}</div>
+      ${S.decks.map(d=>{const k=learnCounts(d.id),n=S.cards.filter(c=>c.deck===d.id).length;return `<div class="item row"><span class="dot" style="background:${d.color}"></span><div class="grow"><div style="font-weight:600">${esc(d.name)}</div><div class="small">${n} card${n===1?'':'s'} · <span style="color:#3b82f6">${k.nw} new</span> · <span style="color:#e03131">${k.ln} learning</span> · <span style="color:#2f9e5b">${k.rvw} due</span></div>${n?`<button class="plain" style="padding:4px 0 0;color:var(--accent);font-size:12.5px" data-act="rvpractice" data-id="${d.id}">Practice all ${n} cards</button>`:''}</div>${fcs().mode==='batch'?`<button data-act="rvstart" data-id="${d.id}" data-m="batch" ${studyN(k)?'':'disabled'}>Learn</button><button class="ghost" data-act="rvstart" data-id="${d.id}" data-m="revonly" ${k.rvw?'':'disabled'}>Review ${k.rvw}</button>`:`<button data-act="rvstart" data-id="${d.id}" ${studyN(k)?'':'disabled'}>Study</button>`}<button class="plain" data-act="deckedit" data-id="${d.id}">✎</button></div>`;}).join('')}</div>
     <div class="card"><h2>New card</h2>
       <input id="cdFront" placeholder="Front (question)" maxlength="200" style="margin-bottom:8px">
       <textarea id="cdBack" rows="2" placeholder="Back (answer)"></textarea>
@@ -1992,11 +2007,18 @@ document.addEventListener('click',e=>{
       if(!n){toast('Use the format: front :: back');break;}
       S.lastDeck=s;save();render();toast(n+' cards added');break;}
     case'delcard':S.cards=S.cards.filter(x=>x.id!==id);save();render();break;
+    case'rvpractice':{
+      const sj=id||'',ids=shuffle(S.cards.filter(c=>!c.suspended&&(!sj||c.deck===sj)).map(c=>c.id));
+      if(!ids.length){toast('No cards to practise');break;}
+      rv={q:ids,subj:sj,practice:true,cur:null,flipped:false,done:false,again:0,good:0,n:0,undo:null};
+      rv.cur=rv.q.shift();render();break;}
     case'rvstart':{
       fixCards();
       const sj=id||'';
       rv={q:buildQueue(sj),subj:sj,cur:null,flipped:false,done:false,again:0,good:0,n:0,undo:null};
-      if(fcs().mode==='batch'){
+      const sm=el.dataset.m||fcs().mode;
+      if(sm==='revonly')rv.q=rv.q.filter(i=>{const c=S.cards.find(x=>x.id===i);return c&&c.state==='review';});
+      if(sm==='batch'){
         rv.batch=true;
         rv.pool=S.cards.filter(c=>c.state==='new'&&!c.suspended&&(!sj||c.deck===sj)).sort((a,b)=>a.created-b.created).slice(0,newLeft()).map(c=>c.id);
         rv.q=rv.pool.splice(0,Math.max(1,fcs().batchSize|0));
@@ -2007,6 +2029,9 @@ document.addEventListener('click',e=>{
     case'flip':{const r=document.querySelector('.rv');if(r&&rv){r.classList.toggle('fl');rv.flipped=r.classList.contains('fl');}break;}
     case'rate':{
       if(!rv||!rv.flipped||!rv.cur)break;
+      if(rv.practice){
+        if(v==='again'){rv.again++;rv.q.splice(Math.min(3,rv.q.length),0,rv.cur);}else rv.good++;
+        rv.n++;rv.flipped=false;rv.cur=nextCard();if(!rv.cur)rv.done=true;render();break;}
       const c=S.cards.find(x=>x.id===rv.cur);let leech=false;
       if(c){
         rv.undo={id:c.id,snap:JSON.stringify(c),nt:JSON.stringify(S.newToday||null),rt:JSON.stringify(S.revToday||null),xp:S.xp,reviewed:S.reviewed,again:rv.again,good:rv.good,n:rv.n,nextCur:null};
